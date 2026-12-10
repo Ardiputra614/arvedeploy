@@ -820,7 +820,13 @@ LAUNCHER
         [ "${go_dir}" != "${WORKSPACE}" ] || break
         go_dir="$(dirname "${go_dir}")"
       done
-      [ -n "${go_mod}" ] || fail "go.mod not found in ${build_target} or its parent folders"
+      if [ -z "${go_mod}" ]; then
+        found="$(cd "${WORKSPACE}" && find . -maxdepth 3 -name go.mod -not -path './.cache/*' -not -path '*/vendor/*' 2>/dev/null | head -n 3 | sed 's|/go.mod$||; s|^\./||' | tr '\n' ' ')"
+        if [ -n "${found}" ]; then
+          fail "go.mod not found in ${build_target} or its parent folders; found a Go module in: ${found}- set Package Go to that folder (e.g. ./${found%% *}/cmd/<name>) in the project's build settings"
+        fi
+        fail "go.mod not found in ${build_target} or its parent folders"
+      fi
       case "$(realpath -e "${go_mod}")/" in
         "$(realpath -e "${WORKSPACE}")"/*) ;;
         *) fail "Go module is outside the repository" ;;

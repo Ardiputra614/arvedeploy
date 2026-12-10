@@ -393,3 +393,15 @@ func TestBuildHelperBuildsGoWithFrontend(t *testing.T) {
 		t.Fatalf("missing frontend accepted: %v %s", err, out)
 	}
 }
+
+func TestBuildHelperSuggestsGoModuleFolder(t *testing.T) {
+	f := newFakeBuildTools(t)
+	if err := os.MkdirAll(filepath.Join(f.workspace, "backend", "cmd", "server"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(f.workspace, "backend", "go.mod"), []byte("module x\n"), 0o640)
+	out, err := f.run(t, nil, "run", f.workspace, "go-binary", "", ".")
+	if err == nil || !strings.Contains(out, "found a Go module in: backend") || !strings.Contains(out, "./backend/cmd/<name>") {
+		t.Fatalf("expected a hint, got %v: %s", err, out)
+	}
+}
