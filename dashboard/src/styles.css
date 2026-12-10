@@ -192,6 +192,11 @@ a.muted:hover { color: var(--text); }
 .repo-item:last-child { border-bottom: none; }
 .repo-item:hover { background: var(--surface-2); }
 
+.detect { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); font-size: 14px; }
+.detect:empty { display: none; }
+.detect.ok { background: var(--primary-soft); border-color: #a9d6da; }
+.detect-note { font-size: 13px; color: var(--warn); }
+
 /* ---------- projects ---------- */
 .project-name { font-weight: 620; color: var(--text); }
 .project-sub { font-size: 13px; color: var(--muted); }

@@ -53,6 +53,15 @@ export function presetLabel(p: string): string {
   return ({ 'react-static': 'Static', 'nextjs-node': 'Next.js', 'go-binary': 'Go', laravel: 'Laravel', wordpress: 'WordPress' } as Record<string, string>)[p] || p;
 }
 
+export interface Detection {
+  preset: 'react-static' | 'go-binary' | 'nextjs-node' | 'laravel' | 'wordpress';
+  framework: string;
+  output_dir?: string;
+  build_target?: string;
+  health_check_path?: string;
+  notes?: string[];
+}
+
 export interface Project {
   id: string;
   name: string;

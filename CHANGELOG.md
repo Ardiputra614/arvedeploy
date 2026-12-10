@@ -6,6 +6,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- **Deteksi framework otomatis** saat import repository
+  (`GET /api/v1/github/detect`): membaca `composer.json`, `package.json`,
+  `next.config.*`, `go.mod`, dan struktur folder lewat GitHub API, lalu mengisi
+  preset, folder output, package Go, dan health check (`/up` untuk Laravel 11+).
 - **Tampilan panel baru**: sidebar dengan daftar project, halaman project
   bertab (Ringkasan dengan riwayat rilis, Deployment, Log, Domain,
   Environment, File), halaman login baru, dan layout ponsel.

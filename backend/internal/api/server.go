@@ -223,6 +223,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/github/connection", s.requireAuth(s.handleDisconnectGitHub))
 	mux.HandleFunc("GET /api/v1/github/repos", s.requireAuth(s.handleListGitHubRepos))
 	mux.HandleFunc("GET /api/v1/github/branches", s.requireAuth(s.handleListGitHubBranches))
+	mux.HandleFunc("GET /api/v1/github/detect", s.requireAuth(s.handleDetectFramework))
 	mux.HandleFunc("GET /api/v1/github/app", s.requireAuth(s.handleGitHubAppStatus))
 	mux.HandleFunc("POST /api/v1/github/app/install", s.requireAuth(s.handleGitHubAppInstall))
 	mux.HandleFunc("GET /api/v1/github/app/setup", s.requireAuth(s.handleGitHubAppSetup))

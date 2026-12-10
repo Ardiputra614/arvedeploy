@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiFetch, slugify, GitHubBranch, GitHubRepo, Project } from './api';
+import { apiFetch, slugify, Detection, GitHubBranch, GitHubRepo, Project } from './api';
 
 interface Props {
   repos: GitHubRepo[];
@@ -27,6 +27,8 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
   const [buildTarget, setBuildTarget] = useState('');
   const [healthPath, setHealthPath] = useState('');
   const [busy, setBusy] = useState(false);
+  const [detecting, setDetecting] = useState(false);
+  const [detected, setDetected] = useState<Detection | null | undefined>(undefined);
   const [error, setError] = useState('');
 
   const filtered = useMemo(() => {
@@ -47,6 +49,33 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
       .then((res) => setBranches(res.branches || []))
       .catch(() => setBranches([]));
   }, [repo]);
+
+  // Suggest framework settings whenever the repository or branch changes.
+  useEffect(() => {
+    if (!repoFullName || !/^[\w.-]+\/[\w.-]+$/.test(repoFullName)) return;
+    let cancelled = false;
+    const q = new URLSearchParams({ repo: repoFullName });
+    if (branch) q.set('branch', branch);
+    if (repo?.installation_id) q.set('installation_id', String(repo.installation_id));
+    setDetecting(true);
+    const t = window.setTimeout(() => {
+      apiFetch<{ detected: boolean; detection?: Detection }>(`/api/v1/github/detect?${q}`)
+        .then((res) => {
+          if (cancelled) return;
+          const d = res.detected && res.detection ? res.detection : null;
+          setDetected(d);
+          if (d) {
+            setPreset(d.preset);
+            setOutputDir(d.output_dir || '');
+            setBuildTarget(d.build_target || '');
+            setHealthPath(d.health_check_path || '');
+          }
+        })
+        .catch(() => { if (!cancelled) setDetected(null); })
+        .finally(() => { if (!cancelled) setDetecting(false); });
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, [repoFullName, branch, repo]);
 
   function pick(r: GitHubRepo) {
     setRepo(r);
@@ -153,9 +182,21 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
     <div className="card">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h3 style={{ margin: 0 }}>Konfigurasi {repoFullName}</h3>
-        <button className="nav-btn" onClick={() => { setRepo(null); setManualRepo(''); }}>Ganti repository</button>
+        <button className="nav-btn" onClick={() => { setRepo(null); setManualRepo(''); setDetected(undefined); }}>Ganti repository</button>
       </div>
       {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
+      <div className={`detect ${detected ? 'ok' : ''}`} role="status">
+        {detecting ? (
+          <span className="muted">Mendeteksi framework…</span>
+        ) : detected ? (
+          <>
+            <span>Terdeteksi: <strong>{detected.framework}</strong>. Pengaturan di bawah sudah diisi; ubah bila perlu.</span>
+            {detected.notes?.map((n) => <span key={n} className="detect-note">{n}</span>)}
+          </>
+        ) : detected === null ? (
+          <span className="muted">Framework tidak terdeteksi otomatis. Pilih manual di bawah.</span>
+        ) : null}
+      </div>
       <div className="form-grid">
         <label>Nama project<input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>Slug (URL)<input value={slug} onChange={(e) => setSlug(slugify(e.target.value))} /></label>
