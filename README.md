@@ -99,6 +99,29 @@ Source dapat diarahkan lewat `ARVEDEPLOY_REPO_URL` dan `ARVEDEPLOY_INSTALL_REF`.
 
 ---
 
+## ⌨️ Perintah `arve`
+
+Semua pengelolaan server lewat satu perintah (otomatis memakai `sudo`):
+
+```bash
+arve help                      # daftar perintah
+arve info                      # alamat panel, domain, email owner
+arve password                  # reset password owner (Enter = dibuat otomatis)
+arve status                    # status layanan, health, versi
+arve logs api -f               # log API live (api | worker | nginx | install)
+arve connect github            # wizard GitHub App: login GitHub, akses repo, auto deploy
+arve disconnect github
+arve panel port 8888           # panel di port lain (atau: random | classic | reset-entry)
+arve domain apps sslip         # alamat otomatis <project>.<IP>.sslip.io (atau domain sendiri / off)
+arve toolchain                 # Go, Node.js, PHP, MariaDB
+arve toolchain install php
+arve backup                    # backup terenkripsi
+arve restore FILE
+arve update                    # pasang versi terbaru dari GitHub
+```
+
+`arve connect github` menampilkan isian yang perlu dimasukkan saat membuat GitHub App (URL webhook, secret, permission), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Semua bisa juga lewat opsi: `arve connect github --app-id 123 --slug nama-app --key /root/app.pem --client-id Iv1.xxx --client-secret xxx --allow usernamekamu`. Kalau panel belum memakai HTTPS, login GitHub memakai kode perangkat (github.com/login/device).
+
 ## 🔐 Setelah Instalasi
 
 ### Alamat panel (seperti aaPanel)

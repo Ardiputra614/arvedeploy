@@ -2,7 +2,8 @@
 # arvedeploy-panel: where and how the ARVEDEPLOY panel is reachable.
 #
 #   arvedeploy-panel info              print the panel address
-#   arvedeploy-panel enable [PORT]     panel on its own port behind a random
+#   arvedeploy-panel enable [PORT|random]
+#                                      panel on its own port behind a random
 #                                      entry path (like aaPanel). PORT
 #                                      defaults to a random free port.
 #   arvedeploy-panel reset-entry       new random entry path; old links stop
@@ -287,7 +288,9 @@ case "${cmd}" in
     ;;
   enable)
     load
-    if [[ -n "${2:-}" ]]; then
+    if [[ "${2:-}" == random ]]; then
+      PORT="$(pick_port)"
+    elif [[ -n "${2:-}" ]]; then
       valid_port "$2" || fail "port must be 1024-65535, not 8080 or 30000-39999"
       PORT="$2"
     elif [[ "${MODE}" != port || -z "${PORT}" ]]; then
@@ -331,7 +334,7 @@ case "${cmd}" in
     [[ "${MODE}" != port ]] || open_firewall
     ;;
   *)
-    sed -n '3,19p' "$0" >&2
+    sed -n '3,21p' "$0" >&2
     exit 1
     ;;
 esac

@@ -43,7 +43,8 @@ rm -f /usr/local/sbin/arvedeploy-build \
 rm -f /etc/sudoers.d/arvedeploy-nginx
 # Panel port mode (arvedeploy-panel): its conf.d map and port-80 catch-all.
 rm -f /etc/nginx/conf.d/arvedeploy-panel.conf /etc/nginx/sites-enabled/arvedeploy-default.conf \
-  /etc/nginx/sites-available/arvedeploy-default.conf /usr/local/sbin/arvedeploy-panel
+  /etc/nginx/sites-available/arvedeploy-default.conf /usr/local/sbin/arvedeploy-panel \
+  /usr/local/bin/arve
 rm -rf /usr/local/share/arvedeploy
 rm -f /etc/letsencrypt/renewal-hooks/deploy/arvedeploy-nginx-reload.sh
 
