@@ -160,7 +160,7 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 ## 🚢 Deploy Project
 
 1. **Project baru** → pilih repository dan branch. Framework **terdeteksi otomatis** (Laravel, WordPress, Next.js, Vite/React/Vue, CRA, Astro, Go) dan folder output, package Go, serta health check langsung diisi; tinggal ubah bila perlu.
-2. **Environment**: isi variabel (terenkripsi AES-256-GCM). Laravel/WordPress: **Buat database** untuk MariaDB otomatis.
+2. **Environment**: isi variabel (terenkripsi AES-256-GCM). **Ambil dari .env.example** mengisi daftar nama variabel dari repo (root atau folder backend) — tinggal isi nilainya; alamat seperti `127.0.0.1:8090` otomatis jadi `127.0.0.1:${PORT}`. **Tempel .env** untuk memasukkan banyak variabel sekaligus. Laravel/WordPress: **Buat database** untuk MariaDB otomatis.
 3. **Domain**: tambahkan domain sendiri (HTTPS otomatis), atau aktifkan alamat otomatis dengan `arvedeploy domain apps sslip` tanpa membeli domain.
 4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Pantau log build dan deploy secara real-time.
 5. **Rollback** ke release sebelumnya kapan saja dari dashboard.

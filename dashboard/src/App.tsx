@@ -19,6 +19,7 @@ import {
 } from './api';
 import FileManager from './FileManager';
 import BuildSettings from './BuildSettings';
+import EnvImport from './EnvImport';
 import LoginPage from './LoginPage';
 import NewProject from './NewProject';
 import GitHubSettings, { startAppInstall } from './GitHubSettings';
@@ -641,6 +642,10 @@ export default function App() {
 
             {tab === 'environment' && (selectedProject.preset === 'laravel' || selectedProject.preset === 'wordpress') && (
               <ProjectDatabase projectId={selectedProjectId} onCreated={() => loadDashboardData(selectedProjectId)} />
+            )}
+
+            {tab === 'environment' && (
+              <EnvImport projectId={selectedProject.id} existing={envVars} onSaved={() => loadDashboardData(selectedProject.id)} />
             )}
 
             {tab === 'environment' && (

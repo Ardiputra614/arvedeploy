@@ -194,6 +194,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/v1/audit", s.requireAuth(s.handleListAudit))
 
 	mux.HandleFunc("GET /api/v1/projects/{id}/env", s.requireAuth(s.handleListEnv))
+	mux.HandleFunc("GET /api/v1/projects/{id}/env/template", s.requireAuth(s.handleEnvTemplate))
 	mux.HandleFunc("PUT /api/v1/projects/{id}/env/{key}", s.requireAuth(s.handlePutEnv))
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/env/{key}", s.requireAuth(s.handleDeleteEnv))
 	mux.HandleFunc("GET /api/v1/projects/{id}/database", s.requireAuth(s.handleGetProjectDatabase))
