@@ -32,6 +32,22 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
 - Rate limit login, terminal session, webhook, dan artifact intake.
 - Audit log untuk aksi sensitif; jangan catat secret.
 
+## 4.1 Akses panel dan akun owner
+- Panel di port sendiri dengan kode masuk acak 8 karakter. Sebelum kode dibuka,
+  setiap URL panel (termasuk API) menjawab 404, sehingga panel tidak terlihat
+  dari pemindaian. Kode membuka cookie HttpOnly berisi secret 48 karakter
+  (berlaku 30 hari); `arvedeploy panel reset-entry` membuat kode dan secret
+  baru sekaligus mengeluarkan browser lama. Konfigurasi yang memuat secret
+  disimpan mode 0640/0600.
+- Webhook GitHub dikecualikan dari kode masuk dan diverifikasi HMAC SHA-256.
+- Port 80 tanpa domain aplikasi tidak menjawab (`return 444`).
+- Password owner diketik saat instalasi atau dibuat acak, ditampilkan hanya di
+  terminal (tidak di log installer), lalu dihapus dari file env setelah akun
+  terbentuk. `arvedeploy password` mengganti password lewat hash yang dibuat
+  dari stdin (tidak pernah di argumen proses) dan mengakhiri semua sesi akun.
+- Login GitHub hanya untuk username di `ARVEDEPLOY_GITHUB_ALLOWED_LOGINS`
+  (kosong = tidak ada yang diizinkan); akun dicocokkan dengan ID numerik GitHub.
+
 ## 5. Secret management
 - Enkripsi secret saat tersimpan dengan key encryption terpisah.
 - Master key disimpan di `/etc/arvedeploy/arvedeploy.env` dengan mode `0640`, owner `root:arvedeploy`; hanya service control plane yang dapat membacanya.
@@ -87,19 +103,35 @@ Docker adalah lapisan isolasi praktis, bukan batas keamanan sempurna terhadap ko
   `RestrictSUIDSGID`, `CapabilityBoundingSet=`, `RestrictNamespaces`,
   `PrivateDevices`, `PrivateIPC`, `RemoveIPC`, `LockPersonality`,
   `RestrictRealtime`, `RestrictAddressFamilies`.
-- Resource limit: `MemoryMax=256M`, `CPUQuota=80%`, `TasksMax=64`,
+- Resource limit: `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`,
   `Restart=on-failure`.
+- Setiap release berjalan sebagai UID berbeda; data yang harus dipakai release
+  berikutnya dibagi lewat ACL default untuk group project (bukan setgid, yang
+  ditolak `RestrictSUIDSGID`), dengan `UMask=0007`.
+- Port aplikasi (`30000–39999`) hanya menerima koneksi dari loopback:
+  `arvedeploy-firewall.service` (nftables, tabel `inet arvedeploy`) menolak
+  koneksi masuk baru dari luar tanpa mengubah ufw atau aturan lain.
+- Deploy, rollback, restart, dan re-apply domain/TLS memakai advisory lock
+  PostgreSQL per project agar tidak saling menimpa konfigurasi Nginx.
 - Environment aplikasi ditulis mode `0600` di luar release directory; user
   aplikasi tidak dapat membacanya. Variabel `ARVEDEPLOY_*` ditolak. `HOME`
   dihapus dari `EnvironmentFile` agar tidak menimpa state dir helper.
 - Aset static (`react-static`) sengaja world-readable karena disajikan Nginx;
   release native tetap privat per project.
+- Laravel/WordPress: release read-only; `wp-config.php`, launcher, dan file
+  konfigurasi build menjawab 404; upload WordPress disajikan sebagai file biasa
+  (tidak dieksekusi); instal/ubah plugin dari wp-admin dimatikan.
+- Database MariaDB per project: user `arv_<key>` hanya punya akses ke
+  database-nya sendiri dari localhost; password acak, dikirim lewat stdin,
+  disimpan terenkripsi sebagai env var. MariaDB listen hanya di localhost.
 - Aplikasi tidak mendapat akses ke Docker socket, DSN database, master key,
   webhook secret, atau file control plane.
 
 ## 7.2 Privilege escalation
 - Sudoers hanya mengizinkan `nginx -t`, `systemctl reload nginx`, wrapper
-  Certbot, helper runtime, dan helper build dengan argumen yang divalidasi.
+  Certbot, helper runtime, helper build, `arvedeploy-toolchain`
+  (status/ensure/install) dan `arvedeploy-db create` dengan argumen yang
+  divalidasi.
 - `arvedeploy-certbot` hanya menerima `certonly --webroot` untuk domain/email
   valid; `--config`, hook, plugin, path alternatif, CSR, dan wildcard ditolak.
 - `arvedeploy-runtime` hanya menerima unit `arvedeploy-app-*`, release di bawah
@@ -110,12 +142,15 @@ Docker adalah lapisan isolasi praktis, bukan batas keamanan sempurna terhadap ko
 - `arvedeploy-build` hanya menerima `resolve`, `checkout`, `run`, dan
   `cleanup`; URL wajib `https://github.com/<owner>/<repo>.git`, SHA 40 hex,
   workspace di bawah `/var/lib/arvedeploy/builds`, output dir/build target
-  relatif dan aman, serta preset `react-static`/`go-binary` dengan perintah
-  tetap. Tidak ada shell bebas.
-- Build berjalan sebagai `arvedeploy-apps` dalam transient systemd unit dengan
-  `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
-  `ReadWritePaths` hanya workspace, dan cgroup limit. Isolasi build masih parsial
-  (user build bersama); worker memproses job serial dan workspace `0750`.
+  relatif dan aman, serta preset yang didukung (React/Vite, Go, Next.js,
+  Laravel, WordPress) dengan perintah tetap. Tidak ada shell bebas.
+- Build berjalan sebagai `DynamicUser` sementara (UID baru per build) dalam
+  transient systemd unit dengan `NoNewPrivileges`, `ProtectSystem=strict`,
+  `ProtectHome`, `PrivateTmp`, `RestrictSUIDSGID`, `ReadWritePaths` hanya
+  workspace, direktori state ARVEDEPLOY disembunyikan, dan cgroup limit.
+- `arvedeploy-toolchain` hanya memasang Go, Node.js, PHP (versi tetap,
+  diverifikasi SHA-256) dan MariaDB (paket Ubuntu bertanda tangan); inti
+  WordPress diverifikasi per file ke checksum api.wordpress.org.
 - Worker hanya menulis site Nginx di `/etc/nginx/arvedeploy.d`; tidak ada akses
   tulis ke seluruh `/etc/nginx`, `/etc/letsencrypt`, `/var/lib/letsencrypt`,
   `/var/www/certbot`, atau `/var/log/letsencrypt`. Certbot berjalan sebagai root

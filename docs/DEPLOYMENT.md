@@ -19,8 +19,9 @@ path, materialisasi release immutable, health check, lalu traffic switch.
    `git ls-remote`.
 3. `arvedeploy-build checkout` mengambil **commit SHA penuh** (shallow fetch),
    memverifikasi `HEAD` sama dengan SHA yang diminta.
-4. Build dijalankan dengan perintah tetap sesuai preset, sebagai user
-   `arvedeploy-apps` di transient systemd unit.
+4. Toolchain yang dibutuhkan dipasang bila belum ada (`arvedeploy-toolchain
+   ensure`), lalu build dijalankan dengan perintah tetap sesuai preset sebagai
+   `DynamicUser` sementara di transient systemd unit.
 5. Output divalidasi (tidak ada symlink/device node, batas ukuran dan jumlah
    file), dipaketkan menjadi `artifact.tar.gz` + `manifest.json`, lalu
    ditempatkan di staging `<releases>/<project>/staging/<sha>`.
@@ -47,16 +48,45 @@ ulang untuk deployment webhook. Deploy manual boleh memakai artifact upload.
   membutuhkan root. Release bersifat read-only; state/cache per project berada
   di luar release.
 
-### Next.js, Docker, dan Go + React embedded
-Belum didukung. Backend menolak preset ini sampai runtime, isolasi, dan
-pengujiannya tersedia.
+### Next.js (`nextjs-node`)
+- Wajib `output: 'standalone'` di `next.config.js`.
+- `npm ci --include=dev` (atau `npm install`), lalu `npm run build`.
+- `.next/standalone`, `.next/static`, dan `public` dirakit di sandbox; launcher
+  `start` menjalankan `node server.js` di `127.0.0.1:$PORT`.
+- Health check default `/`.
+
+### Laravel (`laravel`)
+- PHP (FrankenPHP + Composer) dipasang otomatis.
+- `composer install --no-dev --optimize-autoloader`; bila ada `package.json`,
+  `npm ci`/`npm install` lalu `npm run build` (Vite).
+- Launcher: `storage/`, cache bootstrap per release, SQLite, dan `APP_KEY` di
+  `/var/lib/arvedeploy/apps/<key>/laravel`; `php artisan migrate --force` dan
+  `optimize` sebelum listen; satu `schedule:work` per project (flock); queue
+  worker kecuali `QUEUE_CONNECTION=sync`; FrankenPHP di `127.0.0.1:$PORT`.
+- Pengaturan: `ARV_LARAVEL_MIGRATE`, `ARV_LARAVEL_SCHEDULER`,
+  `ARV_LARAVEL_QUEUE`, `ARV_LARAVEL_OPTIMIZE` (`0` untuk mematikan).
+- Health check yang disarankan `/up`.
+
+### WordPress (`wordpress`)
+- Repo berisi WordPress lengkap, atau hanya `wp-content`: inti versi stabil
+  terbaru diunduh dari wordpress.org dan setiap file diverifikasi ke checksum
+  api.wordpress.org.
+- `wp-config.php` dibuat dari env (`DB_*`, `WP_*`) bila repo tidak punya;
+  salt dibuat sekali per project; `DISALLOW_FILE_MODS` aktif.
+- Upload di `/var/lib/arvedeploy/apps/<key>/wordpress/uploads`, disajikan
+  sebagai file biasa. WP-Cron dijalankan launcher tiap menit (`ARV_WP_CRON=0`
+  untuk mematikan).
+- Health check default `/arvedeploy-health.php`.
+
+### Docker dan Go + React embedded
+Belum didukung; backend menolak preset ini.
 
 ## 4. Sandbox build
 `arvedeploy-build` dipanggil worker lewat sudo dengan allowlist argumen.
 Helper memvalidasi URL `https://github.com/<owner>/<repo>.git`, branch, SHA,
 workspace di bawah `/var/lib/arvedeploy/builds`, output dir, dan build target.
 
-Build berjalan sebagai `arvedeploy-apps` dengan:
+Build berjalan sebagai `DynamicUser` sementara (UID baru per build) dengan:
 
 - `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`,
   `PrivateTmp=yes`;
@@ -66,21 +96,19 @@ Build berjalan sebagai `arvedeploy-apps` dengan:
 - `MemoryMax=1G`, `MemorySwapMax=0`, `CPUQuota=200%`, `TasksMax=256`,
   `RuntimeMaxSec=1200`.
 
-Toolchain tersedia di `/opt/arvedeploy-toolchain` atau versi sistem yang
-memenuhi syarat. Workspace build dihapus setelah selesai.
+Toolchain tersedia di `/opt/arvedeploy-toolchain` (Go, Node.js, PHP) atau
+versi sistem yang memenuhi syarat; yang belum ada dipasang otomatis dengan
+verifikasi checksum. Workspace build dihapus setelah selesai.
 
 ## 5. Kredensial GitHub
-Owner menghubungkan satu token GitHub melalui **Settings → GitHub**. Token
-diverifikasi ke API GitHub, dienkripsi AES-256-GCM dengan master key, dan
-disimpan di `github_connections`. Token hanya didekripsi saat checkout/resolve;
-tidak pernah dikembalikan API atau ditulis ke log.
+Cara yang disarankan adalah **GitHub App** (`arvedeploy connect github`, lihat
+[GITHUB_APP.md](GITHUB_APP.md)): akses repository memakai installation token
+berumur pendek yang dibuat saat dibutuhkan, dan push memicu deploy lewat
+webhook app.
 
-Untuk repository privat, token butuh akses baca repository. Untuk listing
-repository/branch di dashboard, token butuh scope `repo`. Gunakan token
-fine-grained dengan masa berlaku terbatas bila memungkinkan; GitHub App
-installation token juga dapat dipakai. Kredensial GitHub App (private key,
-webhook App) tetap dikonfigurasi manual dan tidak dibuat otomatis oleh
-installer.
+Alternatif lama: owner menempelkan token GitHub di **Settings → GitHub**. Token
+diverifikasi, dienkripsi AES-256-GCM, hanya didekripsi saat checkout/resolve,
+dan tidak pernah dikembalikan API atau ditulis ke log.
 
 ## 6. Artifact intake manual
 - Autentikasi request dan ikat artifact ke project/commit.
@@ -94,10 +122,11 @@ installer.
 React static: buat release directory, validasi, update symlink atomik, reload
 Nginx, smoke test, rollback symlink jika gagal.
 
-Dynamic runtime: buat candidate slot, jalankan di port internal baru, health
-check, update upstream, reload Nginx, verifikasi. Jika resource tidak cukup
-untuk dua slot, tolak atau gunakan restart terkontrol dengan downtime yang
-diinformasikan.
+Go, Next.js, Laravel, WordPress: jalankan release baru di port internal
+baru, health check, arahkan Nginx ke port baru (reload graceful), lalu hentikan
+release lama setelah `ARVEDEPLOY_DRAIN_TIMEOUT` (default 10 detik). Bila build,
+start, atau health check gagal, traffic tetap di release lama. Deploy ditolak
+lebih dulu bila disk atau RAM bebas tidak cukup untuk menjalankan release baru.
 
 ## 8. Health checks
 Setiap project mendefinisikan path, expected status, timeout, interval, dan
@@ -125,11 +154,10 @@ Setelah switch, lakukan smoke test melalui Nginx.
 - Proses delivery ID secara idempotent.
 - Webhook hanya memicu pipeline; jangan menjalankan perintah shell dari payload.
 
-## 12. Batasan yang belum diuji di host
-Logika store, migrasi 001–004, tenant scoping, job lease/recovery, dan atomic
-active release sudah diuji terhadap PostgreSQL 14 sementara (lihat
-`TEST_REPORT.md`). Yang **belum** diuji end-to-end di host nyata: checkout/build
-GitHub asli, aktivasi unit systemd `DynamicUser`/group per project, batas cgroup,
-boundary sudo, `nginx -t` + reload dengan include dir baru, certbot
-issuance/renewal, reboot, serta deployment/rollback penuh. Uji di host staging
-sebelum produksi; jangan mengklaim zero-downtime tanpa traffic test.
+## 12. Pengujian
+Full E2E (`scripts/ci/full-e2e.sh`) memasang ARVEDEPLOY lewat `install.sh` di
+Ubuntu 24.04, men-deploy Go, static, Next.js, Laravel, dan WordPress dari push
+GitHub, lalu men-deploy ulang tiap jenis di bawah beban terus-menerus tanpa
+request gagal, termasuk simulasi reboot, rollback, backup, firewall, dan panel.
+Yang belum diuji otomatis: HTTPS Let's Encrypt sungguhan, GitHub App asli, dan
+reboot mesin sungguhan.

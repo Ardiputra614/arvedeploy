@@ -5,6 +5,37 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12)
+- **Perintah `arvedeploy`** di `/usr/local/bin/arvedeploy`: `help`, `info`,
+  `password`, `status`, `logs`, `connect github` / `disconnect github` (wizard
+  GitHub App), `panel port|classic|reset-entry`, `domain apps`, `toolchain`,
+  `backup`, `restore`, `update`, `version`.
+- **Panel di port sendiri dengan kode masuk acak** (seperti aaPanel) untuk
+  instalasi baru; `--panel-port PORT|random|classic`; port 80 hanya melayani
+  domain aplikasi.
+- **Installer menanyakan password owner** dan menampilkan alamat panel, domain,
+  email, serta password di akhir instalasi; password bootstrap dihapus dari file
+  env setelah akun terbentuk.
+- **Next.js (SSR)** (`nextjs-node`, `output: 'standalone'`).
+- **Laravel** (FrankenPHP): Composer, Vite, `migrate`, scheduler satu per
+  project, queue worker, storage/SQLite/`APP_KEY` persisten.
+- **WordPress**: repo lengkap atau hanya `wp-content` (inti diunduh dan
+  diverifikasi per file), `wp-config.php` dari env, upload persisten, WP-Cron.
+- **Toolchain otomatis**: Go, Node.js, PHP (FrankenPHP + Composer), MariaDB;
+  tab Toolchain dan API `/api/v1/toolchains`.
+- **Database MariaDB per project** (Environment → Buat database).
+- **Backup** mencakup data aplikasi dan database MariaDB project.
+- Lock trafik per project (advisory lock PostgreSQL) untuk deploy, rollback,
+  restart, dan domain/TLS.
+- Firewall nftables `arvedeploy-firewall`: port aplikasi hanya lewat Nginx.
+
+### Changed
+- Batas proses aplikasi `MemoryMax=512M`, `TasksMax=256`.
+- Data aplikasi dibagi antar release lewat ACL default group project.
+- Log build menyimpan bagian awal dan akhir.
+- Variabel `ARVEDEPLOY_*` ditolak saat disimpan lewat API (dicadangkan).
+
+
 ### Migration
 - `migrations/004_source_build.sql`: kolom `projects.output_dir` dan
   `projects.build_target`, serta tabel `github_connections`.

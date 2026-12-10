@@ -40,7 +40,8 @@
 **Exit:** uji DNS valid, DNS salah, port tertutup, renewal, dan sertifikat kedaluwarsa.
 
 ## Phase 5 — Runtime expansion (MVP)
-- Next.js runtime preset.
+- ✅ Next.js runtime preset (`nextjs-node`).
+- ✅ Laravel dan WordPress (FrankenPHP), toolchain otomatis, MariaDB per project.
 - Go + React embedded preset.
 - Docker runtime terbatas dan resource admission.
 
@@ -62,4 +63,4 @@
 **Exit:** fresh install, upgrade, rollback, restore, dan uninstall diuji pada VPS bersih.
 
 ## Prioritas untuk VPS kecil
-Kerjakan React static dan Go binary lebih dahulu, dengan build di CI dan tanpa Docker wajib. Next.js masuk setelah resource admission dan benchmark tersedia. Terminal sandbox tetap di fase lanjutan. Jangan menambah Redis, Kubernetes, atau service pendukung lain tanpa kebutuhan terukur.
+React static, Go, Next.js, Laravel, dan WordPress sudah tersedia. Berikutnya: benchmark per preset di VPS 1 vCPU / 2 GB, Go + React embedded, lalu Docker opsional. Terminal sandbox tetap di fase lanjutan. Jangan menambah Redis, Kubernetes, atau service pendukung lain tanpa kebutuhan terukur.

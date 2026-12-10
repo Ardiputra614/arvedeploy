@@ -1,109 +1,98 @@
 # Installation
 
-Dokumen ini adalah pintu masuk operasional untuk memasang ARVEDEPLOY. Desain
-lengkap installer, opsi CLI, dan perilaku idempotensi ada di
-[docs/INSTALL.md](docs/INSTALL.md).
-
-> Status: installer sudah diuji dengan `--dry-run` di workspace ini, tetapi
-> belum dijalankan end-to-end di VM Ubuntu bersih. Jalankan dan validasi di
-> staging sebelum produksi.
+Panduan langkah demi langkah memasang ARVEDEPLOY di VPS. Detail installer,
+semua opsi, dan perilaku idempotensi ada di [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Prasyarat
 
-- Ubuntu Server 22.04/24.04 LTS 64-bit.
-- Baseline 1 vCPU, RAM 2 GB, disk 40 GB.
-- Akses root/sudo dan koneksi internet.
-- DNS A/AAAA mengarah ke VPS bila memakai SSL otomatis.
-- Port 80/443 bebas, atau Nginx yang ada tidak memakai domain yang sama.
+- Ubuntu Server 22.04/24.04 LTS 64-bit (x86_64 atau arm64).
+- Minimal 1 vCPU, RAM 2 GB, disk 40 GB. Aktifkan swap bila membangun Next.js
+  atau Laravel di RAM 2 GB.
+- Akses root/sudo dan internet.
+- Untuk domain dan HTTPS: DNS A/AAAA mengarah ke VPS dan port 80/443 terbuka.
 
-## 1. Preflight tanpa perubahan
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | bash -s -- --dry-run --domain panel.example.com
-```
-
-`--dry-run` hanya membaca host dan mencetak rencana. Perintah ini tidak membuat
-user, direktori, database, unit systemd, atau konfigurasi Nginx.
-
-Dari repository lokal:
+## 1. Cek dulu tanpa mengubah server (opsional)
 
 ```bash
-bash scripts/install.sh --dry-run --domain panel.example.com \
-  --admin-email admin@example.com --acme-email admin@example.com
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh \
+  | bash -s -- --dry-run
 ```
+
+`--dry-run` hanya membaca kondisi server dan mencetak rencana, tanpa membuat
+user, database, layanan, atau konfigurasi Nginx.
 
 ## 2. Instalasi
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | sudo bash -s -- \
-      --domain panel.example.com \
-      --admin-email admin@example.com \
-      --acme-email admin@example.com
+git clone https://github.com/Ardiputra614/arvedeploy.git
+cd arvedeploy
+sudo ./scripts/install.sh
 ```
 
-Opsi penting:
+atau satu baris:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh | sudo bash
+```
+
+Installer menanyakan email dan password owner (Enter = password dibuat
+otomatis). Untuk instalasi tanpa pertanyaan:
+
+```bash
+sudo ./scripts/install.sh --non-interactive --yes \
+  --admin-email kamu@email.com --admin-password 'password-minimal-12'
+```
+
+Opsi yang sering dipakai:
 
 | Opsi | Keterangan |
 |---|---|
-| `--domain HOST` | Domain dashboard dan origin canonical. |
-| `--access both\|domain\|ip` | Mode akses dashboard. |
-| `--ssl auto\|manual\|off` | Penerbitan sertifikat. |
 | `--admin-email EMAIL` | Akun owner pertama. |
-| `--admin-password PASS` | Opsional; tanpa ini installer membuat password acak. |
-| `--non-interactive` | Tanpa prompt; semua nilai harus diberikan lewat argumen. |
-| `--skip-toolchain` | Tidak mengunduh Go/Node; source build gagal sampai toolchain dipasang. |
-| `--yes` | Menyetujui prompt non-destruktif; tidak melewati pemeriksaan keamanan. |
+| `--admin-password PASS` | Minimal 12 karakter; tanpa ini ditanyakan atau dibuat acak. |
+| `--panel-port PORT\|random\|classic` | Port panel. Default instalasi baru: port acak dengan kode masuk. |
+| `--domain HOST` | Domain panel (opsional). |
+| `--acme-email EMAIL` | Email Let's Encrypt untuk HTTPS. |
+| `--ssl auto\|manual\|off` | Penerbitan sertifikat. |
+| `--skip-toolchain` | Jangan unduh Go/Node saat instalasi (dipasang otomatis saat build butuh). |
+| `--non-interactive` | Tanpa pertanyaan; nilai wajib lewat opsi. |
+| `--yes` | Lewati konfirmasi. |
 
 Installer akan:
 
 1. Memeriksa OS, arsitektur, disk, RAM, port, DNS, dan instalasi lama.
-2. Membuat user sistem `arvedeploy` tanpa shell login.
-3. Memasang Nginx, PostgreSQL, Certbot (bila SSL otomatis), dan utilitas dasar.
-4. Membuat database control plane dan menjalankan migration 001–004 secara
-   idempotent.
-5. Memasang API, worker, dashboard, helper `arvedeploy-runtime`,
-   `arvedeploy-build`, `arvedeploy-certbot`, dan allowlist sudoers.
-6. Membuat `/etc/arvedeploy/arvedeploy.env` mode `0600` dengan secret acak.
-7. Menulis vhost dashboard dan include `/etc/nginx/arvedeploy.d/*.conf`.
-8. Menjalankan `nginx -t`, reload Nginx, start service, dan health check.
+2. Memasang Nginx, PostgreSQL, Certbot, nftables, dan utilitas dasar.
+3. Membuat database ARVEDEPLOY dan menjalankan migration secara idempotent.
+4. Memasang API, worker, dashboard, helper (`arvedeploy-runtime`,
+   `arvedeploy-build`, `arvedeploy-toolchain`, `arvedeploy-db`,
+   `arvedeploy-panel`, `arvedeploy-certbot`) dan allowlist sudoers.
+5. Memasang perintah `arvedeploy`.
+6. Membuat `/etc/arvedeploy/arvedeploy.env` dengan secret acak.
+7. Menyiapkan panel di port sendiri dengan kode masuk acak, firewall port
+   aplikasi, `nginx -t`, reload, lalu menyalakan layanan.
+8. Menampilkan alamat panel, email, dan password di akhir, lalu menghapus
+   password dari file env.
 
 Installer tidak menghapus database, release, atau vhost milik aplikasi lain.
-Konfigurasi ARVEDEPLOY yang sudah ada di-backup sebelum ditimpa.
 
-## 3. Verifikasi pasca-instalasi
+## 3. Setelah instalasi
 
 ```bash
-systemctl status arvedeploy-api arvedeploy-worker nginx postgresql
-curl -fsS http://127.0.0.1:8080/healthz
-sudo nginx -t
-sudo journalctl -u arvedeploy-api -u arvedeploy-worker --since "10 min ago"
+arvedeploy status          # semua layanan aktif dan health check OK
+arvedeploy info            # alamat panel
+arvedeploy connect github  # hubungkan GitHub App
 ```
 
-Buka dashboard, login sebagai owner, lalu:
+Lalu di panel:
 
-1. Hubungkan GitHub (Settings → GitHub) bila memakai source build.
-2. Buat project `react-static` atau `go-binary`.
-3. Tambahkan domain dan terbitkan SSL.
-4. Deploy satu commit, cek health, lalu uji rollback.
+1. Login sebagai owner (atau dengan GitHub setelah terhubung).
+2. Buat project dari repository: React/Vite, Go, Next.js, Laravel, atau WordPress.
+3. Tambahkan domain (HTTPS otomatis) atau `arvedeploy domain apps sslip`.
+4. Push ke branch project, pantau deploy, lalu coba rollback.
 
-## 4. Upgrade dan uninstall
+## 4. Update, backup, uninstall
 
-- Upgrade: jalankan ulang installer yang sama. Lihat
-  [docs/UPGRADE.md](docs/UPGRADE.md).
-- Backup/restore: lihat [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
-- Uninstall: `sudo bash scripts/uninstall.sh` mempertahankan database, release,
-  dan backup. `--purge-data` menghapus data secara eksplisit setelah konfirmasi.
-
-## 5. Batasan yang belum diuji
-
-- Aktivasi `DynamicUser`, cgroup, dan `ReadOnlyPaths` di systemd nyata.
-- Reload Nginx dengan include directory baru pada host yang sudah punya vhost
-  lain.
-- Penerbitan/renewal Certbot melalui wrapper sudo.
-- Reboot dan pemulihan runtime.
-- Deployment/rollback `react-static` dan `go-binary` end-to-end.
-
-Prosedur validasi host ada di [TEST_REPORT.md](TEST_REPORT.md) dan
-[FINAL_IMPROVEMENT_REPORT.md](FINAL_IMPROVEMENT_REPORT.md).
+- Update: `arvedeploy update`. Lihat [docs/UPGRADE.md](docs/UPGRADE.md).
+- Backup/restore: `arvedeploy backup`, `arvedeploy restore FILE`. Lihat
+  [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
+- Uninstall: `sudo ./scripts/uninstall.sh` mempertahankan database, release,
+  dan backup; `--purge-data` menghapus semuanya setelah konfirmasi.

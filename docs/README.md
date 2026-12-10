@@ -2,12 +2,12 @@
 
 **Self-hosted deployment platform untuk VPS kecil hingga menengah.** ARVEDEPLOY dirancang untuk mengelola deployment aplikasi melalui GitHub, dengan dashboard web, domain/SSL, health check, dan rollback. Terminal per project ditunda ke fase lanjutan.
 
-> Status dokumen: spesifikasi dan blueprint implementasi. Ini bukan bukti bahwa aplikasi, binary release, atau installer sudah selesai dibangun dan diuji.
+> Folder ini berisi spesifikasi, arsitektur, dan panduan. Untuk memasang dan memakai ARVEDEPLOY, mulai dari [README utama](../README.md) dan [INSTALLATION.md](../INSTALLATION.md).
 
 ## Tujuan
 - Deploy beberapa aplikasi dari repository dan branch GitHub yang dipilih per project.
-- MVP saat ini mendukung React SPA (`react-static`) dan Go binary (`go-binary`). Next.js, Go + React embedded, dan Docker masih roadmap dan ditolak eksplisit oleh backend sampai runtime serta isolasinya teruji.
-- Build utama dilakukan di GitHub Actions; VPS menerima artefak siap jalan.
+- Mendukung React/Vite static, Go, Next.js (SSR), Laravel, dan WordPress. Go + React embedded dan Docker masih roadmap.
+- Build dari source di VPS (sandbox systemd) setiap push ke GitHub, atau upload artefak dari CI luar.
 - Mempertahankan versi aktif ketika deployment baru gagal.
 - Menggunakan resource VPS seringan mungkin: native by default, build di CI, dan tanpa service tambahan seperti Redis.
 
@@ -50,10 +50,11 @@ Installer harus interaktif atau menerima opsi eksplisit, aman dijalankan ulang, 
 2. Jangan pernah mengekspos Docker socket ke project atau developer.
 3. Jangan mengalihkan trafik ke release baru sebelum health check lulus.
 4. Jangan menyimpan token, password, private key, atau `.env` di Git.
-5. Jangan menjanjikan zero-downtime jika resource tidak cukup untuk slot kandidat.
+5. Jangan mengalihkan trafik sebelum release kandidat lolos health check; tolak deploy bila resource tidak cukup untuk kandidat.
 6. Backup database dan file aplikasi harus diuji proses restore-nya.
 
 ## Riwayat perubahan
+- **2026-12:** Next.js, Laravel, WordPress, toolchain otomatis, MariaDB per project, panel di port sendiri dengan kode masuk, perintah `arvedeploy`. Lihat [CHANGELOG](../CHANGELOG.md).
 - **v1.2:** Node runtime (Next.js) dan Go + React embedded direncanakan masuk MVP; implementasi saat ini masih menolak keduanya sampai runtime dan benchmark tersedia.
 - **v1.1 (ringan):** terminal, Next.js, dan Docker wajib dipindah ke fase lanjutan. Ditambahkan env vars, dashboard, monitoring, notifikasi, status deployment, dan backup.
 - **v1.0:** set dokumen awal.

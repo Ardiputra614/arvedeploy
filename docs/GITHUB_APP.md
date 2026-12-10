@@ -6,7 +6,15 @@ Panduan ini menghubungkan ARVEDEPLOY dengan GitHub supaya:
 - daftar repository diambil lewat **GitHub App**, tanpa Personal Access Token;
 - setiap **push ke branch project memicu deploy otomatis**, dan versi lama tetap melayani traffic sampai versi baru lolos health check.
 
-Contoh di bawah memakai panel `https://panel.example.com`. Ganti dengan domain panel Anda.
+## Cara cepat
+
+```bash
+arvedeploy connect github
+```
+
+Wizard menampilkan semua isian untuk membuat GitHub App (dengan URL panel Anda yang sudah terisi), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Kunci disimpan di `/etc/arvedeploy/github-app.pem` (0640), pengaturan ditulis ke file env, layanan di-restart, dan status login GitHub dicek. Setelah itu langsung ke [bagian 3](#3-hubungkan-akun-atau-organisasi).
+
+Bagian 1–2 di bawah menjelaskan hal yang sama secara manual. Contoh memakai panel `https://panel.example.com`; ganti dengan alamat panel Anda (`arvedeploy info`). Bila panel masih HTTP (misalnya `http://IP:PORT`), login GitHub memakai kode perangkat; login redirect web membutuhkan HTTPS.
 
 ## 1. Buat GitHub App
 
@@ -72,15 +80,14 @@ Catatan:
 - `ARVEDEPLOY_PUBLIC_URL` boleh dikosongkan bila `ARVEDEPLOY_CANONICAL_DOMAIN` sudah benar. Nilai default-nya `https://<canonical domain>`.
 - Akun dicocokkan dengan **ID numerik GitHub**, bukan username atau email. Mengganti username GitHub tidak memutus akses, dan email tidak pernah dipakai untuk menggabungkan akun.
 
-Lalu jalankan migration dan restart layanan:
+Lalu restart layanan:
 
 ```bash
-sudo bash scripts/install.sh --domain panel.example.com   # menjalankan ulang semua migration (idempotent)
-# atau hanya migration baru:
-sudo -u postgres psql -v ON_ERROR_STOP=1 -d arvedeploy < migrations/005_github_app.sql
-
 sudo systemctl restart arvedeploy-api arvedeploy-worker
+arvedeploy status
 ```
+
+Untuk melepas GitHub App: `arvedeploy disconnect github` (login dengan password tetap berfungsi).
 
 ## 3. Hubungkan akun atau organisasi
 
@@ -99,6 +106,8 @@ Bila app sudah terpasang sebelumnya langsung dari GitHub, klik **Sinkronkan inst
    - **Static (React/Vite/HTML)**: `npm ci && npm run build`, folder output default `dist`.
    - **Next.js (server)**: untuk SSR, API routes, Server Actions, dan middleware. Wajib `output: 'standalone'` di `next.config.js`. Build: `npm ci` (termasuk devDependencies) lalu `npm run build`; aplikasi dijalankan dengan `node server.js` di port internal, health check default `/`. Situs Next.js yang seluruhnya static cukup memakai **Static** dengan `output: 'export'` dan folder output `out`.
    - **Go server**: `go build`. Server harus membaca port dari env `PORT` dan menjawab health check (default `/healthz`) dengan HTTP 200.
+   - **Laravel (PHP)**: lihat [bagian 7](#7-laravel-php).
+   - **WordPress (PHP)**: lihat [bagian 8](#8-wordpress-php).
 4. Klik **Deploy**. Deployment pertama langsung berjalan, dan log terlihat di menu **Logs**.
 
 Sesudah itu, setiap `git push` ke branch tersebut otomatis membangun dan men-deploy commit terbaru.
@@ -112,7 +121,9 @@ Sesudah itu, setiap `git push` ke branch tersebut otomatis membangun dan men-dep
 Agar setiap project langsung punya URL seperti `nama-project.apps.example.com`:
 
 1. Buat DNS wildcard: `*.apps.example.com` → A record ke IP server.
-2. Tambahkan `ARVEDEPLOY_APPS_DOMAIN=apps.example.com` ke env file dan restart layanan.
+2. Jalankan `arvedeploy domain apps apps.example.com` (menulis `ARVEDEPLOY_APPS_DOMAIN` dan me-restart layanan).
+
+Tanpa domain sendiri: `arvedeploy domain apps sslip` memakai `<IP-dengan-strip>.sslip.io`, layanan DNS publik yang mengarahkan nama itu ke IP server. Project `blog` lalu bisa dibuka di `http://blog.103-10-20-30.sslip.io`. Matikan dengan `arvedeploy domain apps off`.
 
 Project baru otomatis mendapat domain `<slug>.apps.example.com`. Dengan `ARVEDEPLOY_SSL_MODE=auto` dan `ARVEDEPLOY_ACME_EMAIL` terisi, sertifikat HTTPS diminta otomatis setelah deploy pertama berhasil. Bila penerbitan sertifikat gagal, deploy tetap dianggap sukses: situs tetap bisa diakses lewat HTTP, dan HTTPS bisa dicoba ulang dari menu **Domains**.
 
@@ -120,7 +131,7 @@ Project Go **wajib** punya minimal satu domain sebelum bisa menerima traffic. `A
 
 ## 6. Cara kerja deploy tanpa downtime
 
-Untuk project **Go server** dan **Next.js (server)**:
+Untuk project **Go server**, **Next.js (server)**, **Laravel**, dan **WordPress**:
 
 1. Build berjalan terpisah; versi aktif tidak disentuh.
 2. Versi baru dijalankan di port baru, lalu health check dijalankan.
@@ -130,7 +141,7 @@ Untuk project **Go server** dan **Next.js (server)**:
 
 Untuk project **Static**, symlink `current` diganti secara atomik ke folder release baru.
 
-Setelah server reboot atau worker restart, worker menyalakan lagi release aktif setiap project Go dan Next.js lalu mengarahkan ulang Nginx. Pengecekan ini juga berjalan setiap 2 menit.
+Setelah server reboot atau worker restart, worker menyalakan lagi release aktif setiap project Go, Next.js, Laravel, dan WordPress lalu mengarahkan ulang Nginx. Pengecekan ini juga berjalan setiap 2 menit.
 
 Deploy, rollback, restart setelah reboot, dan perubahan domain/HTTPS untuk project yang sama dijalankan bergantian (lock per project di PostgreSQL), jadi rollback yang bertepatan dengan restart worker tidak saling menimpa konfigurasi Nginx.
 
@@ -226,15 +237,15 @@ Untuk project Laravel dan WordPress, halaman **Environment** punya tombol **Buat
 
 Untuk database di server lain, isi sendiri variabel `DB_*` di Environment.
 
-Backup: `scripts/backup.sh` ikut mencadangkan database MariaDB project (`arv_*`) beserta user-nya, dan state aplikasi (upload, storage, SQLite, key) di `/var/lib/arvedeploy/apps`. `scripts/restore.sh` memulihkan semuanya (MariaDB dipasang dulu bila belum ada). Database lain di server MariaDB yang sama tidak disentuh. SQLite disalin saat aplikasi berjalan; untuk data penting gunakan MariaDB.
+Backup: `arvedeploy backup` ikut mencadangkan database MariaDB project (`arv_*`) beserta user-nya, dan state aplikasi (upload, storage, SQLite, key) di `/var/lib/arvedeploy/apps`. `arvedeploy restore FILE` memulihkan semuanya (MariaDB dipasang dulu bila belum ada). Database lain di server MariaDB yang sama tidak disentuh. SQLite disalin saat aplikasi berjalan; untuk data penting gunakan MariaDB.
 
 ## 10. Toolchain
 
 Tab **Toolchain** menampilkan Go, Node.js, PHP, dan MariaDB: versi, asal (`arvedeploy` = unduhan ARVEDEPLOY, `system` = sudah ada di server), dan status. Toolchain yang belum ada dipasang otomatis saat deploy pertama yang membutuhkannya; owner juga bisa memasang atau memasang ulang dari tab ini. Semua disimpan di `/opt/arvedeploy-toolchain` tanpa mengubah paket sistem. Dari terminal:
 
 ```bash
-sudo arvedeploy-toolchain status
-sudo arvedeploy-toolchain install php
+arvedeploy toolchain
+arvedeploy toolchain install php
 ```
 
 ## Troubleshooting
@@ -247,3 +258,6 @@ sudo arvedeploy-toolchain install php
 | `login_error=invalid_state` | Login dibuka di tab atau browser lain, atau lebih dari 10 menit; ulangi |
 | Push tidak memicu deploy | Webhook URL/secret salah (lihat *Recent Deliveries* di GitHub App), atau branch project tidak sama dengan branch yang di-push |
 | Build gagal "installation ... is no longer linked" | App dicopot dari akun tersebut; pasang lagi lalu sinkronkan |
+| Panel menjawab 404 | Buka alamat lengkap dengan kode masuk (`arvedeploy info`) |
+| Webhook berhenti setelah panel pindah port | Perbarui Webhook URL (dan Callback/Setup URL) di pengaturan GitHub App ke alamat baru |
+| Lupa password owner | `arvedeploy password` |

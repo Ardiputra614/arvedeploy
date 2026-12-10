@@ -778,8 +778,10 @@ install -m 0644 -o root -g root "${REPO_ROOT}/deploy/firewall/arvedeploy.nft" /e
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-panel" /usr/local/sbin/arvedeploy-panel
 install -d -m 0755 /usr/local/share/arvedeploy
 install -m 0644 "${REPO_ROOT}/deploy/nginx/arvedeploy.conf.tmpl" /usr/local/share/arvedeploy/panel.conf.tmpl
-# "arve" command line and the scripts it runs.
-install -m 0755 "${REPO_ROOT}/scripts/arve" /usr/local/bin/arve
+# "arvedeploy" command line and the scripts it runs. (Early builds called
+# it "arve"; remove that name.)
+install -m 0755 "${REPO_ROOT}/scripts/arvedeploy" /usr/local/bin/arvedeploy
+rm -f /usr/local/bin/arve
 install -m 0755 "${REPO_ROOT}/scripts/backup.sh" /usr/local/share/arvedeploy/backup.sh
 install -m 0755 "${REPO_ROOT}/scripts/restore.sh" /usr/local/share/arvedeploy/restore.sh
 release_rev="$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || true)"
@@ -886,11 +888,11 @@ if [[ -n "${SUMMARY_PASSWORD}" ]]; then
   echo "Password : ${SUMMARY_PASSWORD} ${SUMMARY_NOTE}"
   echo "           Store it now: it is not saved on this server any more."
 else
-  echo "Password : unchanged (forgot it? arve password)"
+  echo "Password : unchanged (forgot it? arvedeploy password)"
 fi
 echo "------------------------------------------------------------------"
-echo "Show the address again : arve info"
-echo "Reset the password     : arve password"
-echo "Connect GitHub         : arve connect github"
-echo "All commands           : arve help"
+echo "Show the address again : arvedeploy info"
+echo "Reset the password     : arvedeploy password"
+echo "Connect GitHub         : arvedeploy connect github"
+echo "All commands           : arvedeploy help"
 echo "=================================================================="

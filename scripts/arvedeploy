@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# arve: command line for an ARVEDEPLOY server. Run "arve help".
+# arvedeploy: command line for an ARVEDEPLOY server. Run "arvedeploy help".
 set -euo pipefail
 
 ENV_FILE="${ARVEDEPLOY_ENV_FILE:-/etc/arvedeploy/arvedeploy.env}"
 ETC_DIR="$(dirname "${ENV_FILE}")"
-PANEL="${ARVE_PANEL_BIN:-/usr/local/sbin/arvedeploy-panel}"
-TOOLCHAIN="${ARVE_TOOLCHAIN_BIN:-/usr/local/sbin/arvedeploy-toolchain}"
-SHARE_DIR="${ARVE_SHARE_DIR:-/usr/local/share/arvedeploy}"
-API_URL="${ARVE_API_URL:-http://127.0.0.1:8080}"
+PANEL="${ARVEDEPLOY_CLI_PANEL_BIN:-/usr/local/sbin/arvedeploy-panel}"
+TOOLCHAIN="${ARVEDEPLOY_CLI_TOOLCHAIN_BIN:-/usr/local/sbin/arvedeploy-toolchain}"
+SHARE_DIR="${ARVEDEPLOY_CLI_SHARE_DIR:-/usr/local/share/arvedeploy}"
+API_URL="${ARVEDEPLOY_CLI_API_URL:-http://127.0.0.1:8080}"
 REPO_URL="${ARVEDEPLOY_REPO_URL:-https://github.com/Ardiputra614/ARVEDEPLOY.git}"
-NO_RESTART="${ARVE_NO_RESTART:-}"
+NO_RESTART="${ARVEDEPLOY_CLI_NO_RESTART:-}"
 
 if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
 
-fail() { echo "${R}arve: $*${N}" >&2; exit 1; }
+fail() { echo "${R}arvedeploy: $*${N}" >&2; exit 1; }
 ok() { echo "${G}✓${N} $*"; }
 
 need_root() {
@@ -25,14 +25,14 @@ has_tty() { ( exec </dev/tty ) 2>/dev/null; }
 
 ask() { # prompt [default]
   local answer=""
-  has_tty || fail "no terminal for questions; pass the values as options (arve help)"
+  has_tty || fail "no terminal for questions; pass the values as options (arvedeploy help)"
   read -r -p "$1${2:+ [$2]}: " answer < /dev/tty || true
   printf '%s' "${answer:-${2:-}}"
 }
 
 ask_secret() { # prompt
   local answer=""
-  has_tty || fail "no terminal for questions; pass the values as options (arve help)"
+  has_tty || fail "no terminal for questions; pass the values as options (arvedeploy help)"
   read -r -s -p "$1: " answer < /dev/tty || true
   echo > /dev/tty
   printf '%s' "${answer}"
@@ -49,7 +49,7 @@ env_set() { # KEY VALUE
   local key="$1" value="$2" tmp
   case "${value}" in *"'"*|*$'\n'*|*'"'*|*'\'*) fail "${key}: quotes, backslashes and newlines are not allowed" ;; esac
   [[ -f "${ENV_FILE}" ]] || fail "${ENV_FILE} not found; is ARVEDEPLOY installed?"
-  tmp="$(mktemp "${ETC_DIR}/.arve.XXXXXX")"
+  tmp="$(mktemp "${ETC_DIR}/.arvedeploy.XXXXXX")"
   grep -v "^${key}=" "${ENV_FILE}" > "${tmp}" || true
   printf "%s='%s'\n" "${key}" "${value}" >> "${tmp}"
   chmod --reference="${ENV_FILE}" "${tmp}" 2>/dev/null || chmod 0640 "${tmp}"
@@ -60,7 +60,7 @@ env_set() { # KEY VALUE
 env_unset() { # KEY...
   local tmp key
   [[ -f "${ENV_FILE}" ]] || return 0
-  tmp="$(mktemp "${ETC_DIR}/.arve.XXXXXX")"
+  tmp="$(mktemp "${ETC_DIR}/.arvedeploy.XXXXXX")"
   cp "${ENV_FILE}" "${tmp}"
   for key in "$@"; do
     sed -i "/^${key}=/d" "${tmp}"
@@ -95,32 +95,32 @@ panel_base_url() {
 
 cmd_help() {
   cat <<EOF
-${B}arve${N} - ARVEDEPLOY server commands
+${B}arvedeploy${N} - ARVEDEPLOY server commands
 
 ${B}Panel${N}
-  arve info                         panel address, domain and owner email
-  arve password [EMAIL]             new owner password (Enter generates one)
-  arve panel port PORT|random       panel on its own port with a secret entry path
-  arve panel classic                panel on port 80 (no entry path)
-  arve panel reset-entry            new entry path; old links stop working
+  arvedeploy info                           panel address, domain and owner email
+  arvedeploy password [EMAIL]               new owner password (Enter generates one)
+  arvedeploy panel port PORT|random         panel on its own port with a secret entry path
+  arvedeploy panel classic                  panel on port 80 (no entry path)
+  arvedeploy panel reset-entry              new entry path; old links stop working
 
 ${B}GitHub${N}
-  arve connect github               guided setup of the GitHub App (login + repos + auto deploy)
+  arvedeploy connect github                 guided setup of the GitHub App (login + repos + auto deploy)
       [--app-id ID --slug SLUG --key FILE.pem --client-id ID
        --client-secret SECRET --allow user1,user2]
-  arve disconnect github            remove the GitHub App settings
+  arvedeploy disconnect github              remove the GitHub App settings
 
 ${B}Server${N}
-  arve status                       services, health and version
-  arve logs [api|worker|nginx|install] [-f]
-  arve domain apps DOMAIN|sslip|off automatic <project>.DOMAIN addresses
-  arve toolchain                    installed Go / Node.js / PHP / MariaDB
-  arve toolchain install NAME       install go, node, php or mariadb
-  arve backup                       encrypted backup (asks for a passphrase)
-  arve restore FILE                 restore a backup
-  arve update [BRANCH]              install the latest ARVEDEPLOY from GitHub
-  arve version
-  arve help
+  arvedeploy status                         services, health and version
+  arvedeploy logs [api|worker|nginx|install] [-f]
+  arvedeploy domain apps DOMAIN|sslip|off   automatic <project>.DOMAIN addresses
+  arvedeploy toolchain                      installed Go / Node.js / PHP / MariaDB
+  arvedeploy toolchain install NAME         install go, node, php or mariadb
+  arvedeploy backup                         encrypted backup (asks for a passphrase)
+  arvedeploy restore FILE                   restore a backup
+  arvedeploy update [BRANCH]                install the latest ARVEDEPLOY from GitHub
+  arvedeploy version
+  arvedeploy help
 EOF
 }
 
@@ -142,7 +142,7 @@ cmd_status() {
   if [[ -n "$(env_get ARVEDEPLOY_GITHUB_APP_ID)" ]]; then
     ok "GitHub App connected ($(env_get ARVEDEPLOY_GITHUB_APP_SLUG))"
   else
-    echo "${Y}-${N} GitHub not connected (arve connect github)"
+    echo "${Y}-${N} GitHub not connected (arvedeploy connect github)"
   fi
   local apps
   apps="$(env_get ARVEDEPLOY_APPS_DOMAIN)"
@@ -166,13 +166,13 @@ cmd_logs() {
 cmd_panel() {
   case "${1:-}" in
     port)
-      [[ -n "${2:-}" ]] || fail "usage: arve panel port PORT|random"
+      [[ -n "${2:-}" ]] || fail "usage: arvedeploy panel port PORT|random"
       if [[ "$2" == random ]]; then "${PANEL}" enable random; else "${PANEL}" enable "$2"; fi
       ;;
     classic) "${PANEL}" disable ;;
     reset-entry) "${PANEL}" reset-entry ;;
     ""|info) "${PANEL}" info ;;
-    *) fail "usage: arve panel port PORT|random | classic | reset-entry" ;;
+    *) fail "usage: arvedeploy panel port PORT|random | classic | reset-entry" ;;
   esac
 }
 
@@ -181,10 +181,10 @@ valid_hostname() {
 }
 
 cmd_domain() {
-  [[ "${1:-}" == apps ]] || fail "usage: arve domain apps DOMAIN|sslip|off"
+  [[ "${1:-}" == apps ]] || fail "usage: arvedeploy domain apps DOMAIN|sslip|off"
   local domain="${2:-}" ip
   case "${domain}" in
-    "") fail "usage: arve domain apps DOMAIN|sslip|off" ;;
+    "") fail "usage: arvedeploy domain apps DOMAIN|sslip|off" ;;
     off)
       env_unset ARVEDEPLOY_APPS_DOMAIN
       restart_services
@@ -217,10 +217,10 @@ for t in json.load(sys.stdin):
 ' 2>/dev/null || "${TOOLCHAIN}" status
       ;;
     install)
-      [[ -n "${2:-}" ]] || fail "usage: arve toolchain install go|node|php|mariadb"
+      [[ -n "${2:-}" ]] || fail "usage: arvedeploy toolchain install go|node|php|mariadb"
       "${TOOLCHAIN}" install "$2"
       ;;
-    *) fail "usage: arve toolchain [install NAME]" ;;
+    *) fail "usage: arvedeploy toolchain [install NAME]" ;;
   esac
 }
 
@@ -237,7 +237,7 @@ cmd_backup() {
 }
 
 cmd_restore() {
-  [[ -n "${1:-}" ]] || fail "usage: arve restore FILE"
+  [[ -n "${1:-}" ]] || fail "usage: arvedeploy restore FILE"
   [[ -x "${SHARE_DIR}/restore.sh" ]] || fail "restore script not installed; re-run install.sh"
   if [[ -z "${ARVEDEPLOY_BACKUP_PASSPHRASE:-}" ]]; then
     export ARVEDEPLOY_BACKUP_PASSPHRASE
@@ -288,7 +288,7 @@ ${B}1. Create a GitHub App${N}: https://github.com/settings/apps/new
    Webhook URL          : ${base}/api/v1/webhooks/github
    Webhook secret       : ${webhook_secret}
    Repository permissions: Contents = Read-only, Metadata = Read-only
-   Account permissions  : Email addresses = Read-only
+   Request user authorization during installation: leave unticked
    Subscribe to events  : Push
    Where can it be installed: Only on this account (or Any account)
 
@@ -385,15 +385,15 @@ main() {
     restore) cmd_restore "$@" ;;
     update) cmd_update "$@" ;;
     connect)
-      [[ "${1:-}" == github ]] || fail "usage: arve connect github"
+      [[ "${1:-}" == github ]] || fail "usage: arvedeploy connect github"
       shift
       cmd_connect_github "$@"
       ;;
     disconnect)
-      [[ "${1:-}" == github ]] || fail "usage: arve disconnect github"
+      [[ "${1:-}" == github ]] || fail "usage: arvedeploy disconnect github"
       cmd_disconnect_github
       ;;
-    *) echo "arve: unknown command '${cmd}'" >&2; cmd_help >&2; exit 1 ;;
+    *) echo "arvedeploy: unknown command '${cmd}'" >&2; cmd_help >&2; exit 1 ;;
   esac
 }
 

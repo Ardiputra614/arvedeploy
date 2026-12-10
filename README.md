@@ -9,262 +9,232 @@
   <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" />
 </p>
 
-ARVEDEPLOY adalah control plane deployment self-hosted untuk VPS kecil hingga menengah. Jalankan aplikasi Anda seperti Vercel, tetapi di server sendiri — dengan Nginx, PostgreSQL, RBAC, enkripsi environment variable, TLS otomatis, dan rollback.
-
-Dokumen ini untuk **operator yang menjalankan ARVEDEPLOY di produksi**. Instruksi pengembangan tidak dicakup di sini.
+ARVEDEPLOY adalah panel deployment self-hosted untuk VPS, seperti Vercel versi ringan di server sendiri: banyak project dalam satu VPS, deploy otomatis setiap push ke GitHub, tanpa downtime, dengan rollback, domain dan HTTPS otomatis, environment variable terenkripsi, dan RBAC.
 
 ---
 
 ## ✅ Yang Didukung
 
-| Runtime | Status | Keterangan |
+| Jenis project | Cara jalan | Catatan |
 |---|---|---|
-| React/Vite static | Didukung | Build artifact statis, disajikan Nginx |
-| Go binary (native) | Didukung | Dijalankan sebagai systemd unit terisolasi |
-| Next.js (server/SSR) | Didukung | `output: 'standalone'`, Node.js di unit terisolasi |
-| Laravel (PHP) | Didukung | FrankenPHP; migrate, scheduler, queue worker, Vite otomatis |
-| WordPress (PHP) | Didukung | Repo lengkap atau hanya `wp-content`; inti diunduh dan diverifikasi |
-| Docker, runtime lain | Tidak didukung | Ditolak eksplisit oleh backend |
+| React / Vite (static) | Disajikan langsung oleh Nginx | Output `dist` (bisa diubah) |
+| Go | Binary di unit systemd terisolasi | `build_target` bila main package bukan di root |
+| Next.js (SSR) | Node.js di unit terisolasi | Wajib `output: 'standalone'` |
+| Laravel | FrankenPHP (PHP 8) | Composer, Vite, `migrate`, scheduler, queue worker otomatis |
+| WordPress | FrankenPHP (PHP 8) | Repo lengkap atau hanya `wp-content`; inti WordPress diunduh dan diverifikasi |
 
-Toolchain (Go, Node.js, PHP, MariaDB) dipasang otomatis saat dibutuhkan dan terlihat di tab **Toolchain**. Project Laravel/WordPress bisa mendapat database MariaDB sendiri dengan satu klik. Panduan lengkap: [`docs/GITHUB_APP.md`](docs/GITHUB_APP.md).
-
-Dua alur deployment tersedia: **build langsung dari repository GitHub** dan **upload artifact** (tar.gz tervalidasi). Build dari source berjalan di sandbox systemd terpisah sebagai user `arvedeploy-apps`, bukan sebagai worker atau root.
+- **Zero-downtime untuk semua jenis.** Go, Next.js, Laravel, dan WordPress: release baru dinyalakan di port baru, health check, traffic dipindah, release lama dihentikan setelah request berjalan selesai. Static: link release diganti atomik.
+- **Toolchain otomatis.** Go, Node.js, PHP (FrankenPHP + Composer), dan MariaDB dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
+- **Database per project.** Project Laravel/WordPress bisa mendapat database MariaDB sendiri dengan satu klik (Environment → **Buat database**).
+- Docker dan runtime lain belum didukung.
 
 ---
 
 ## 🖥 Kebutuhan Server
 
-- Ubuntu Server LTS 64-bit (x86_64 atau arm64).
-- Minimal **1 vCPU / 2 GB RAM / 40 GB SSD**.
-- Akses root/sudo dan koneksi internet.
-- PostgreSQL dan Nginx boleh sudah berjalan; installer tidak menghapus konfigurasi aplikasi lain.
-- Untuk TLS otomatis: DNS A/AAAA domain sudah mengarah ke IP server dan port 80 terbuka.
+- Ubuntu Server 22.04 / 24.04 LTS 64-bit (x86_64 atau arm64).
+- Minimal **1 vCPU / 2 GB RAM / 40 GB SSD**. Aktifkan swap bila membangun Next.js atau Laravel di RAM 2 GB.
+- Akses root/sudo dan internet.
+- PostgreSQL dan Nginx boleh sudah ada; konfigurasi aplikasi lain tidak dihapus.
 
-Port yang dipakai: `80`/`443` (Nginx), `8080` (API, loopback), `30000–39999` (aplikasi native, loopback).
+Port: panel di port sendiri (acak, dicetak saat instalasi), `80`/`443` untuk domain aplikasi, `8080` API (hanya lokal), `30000–39999` proses aplikasi (diblokir dari luar oleh firewall ARVEDEPLOY).
 
 ---
 
-## 🚀 Instalasi Satu Command
+## 🚀 Instalasi
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | sudo bash -s -- \
-      --domain panel.example.com \
-      --admin-email you@example.com \
-      --acme-email you@example.com
+git clone https://github.com/Ardiputra614/arvedeploy.git
+cd arvedeploy
+sudo ./scripts/install.sh
 ```
 
-Installer akan:
-
-1. Memeriksa OS, arsitektur, disk, port 8080, dan konflik domain/Nginx.
-2. Memasang Nginx, PostgreSQL, certbot, serta toolchain Go/Node untuk source build.
-3. Membuat role dan database **terpisah** untuk ARVEDEPLOY.
-4. Menjalankan migrasi skema.
-5. Build backend dan dashboard bila binary belum tersedia.
-6. Memasang systemd unit API/worker, helper runtime, dan helper build terbatas.
-7. Menulis konfigurasi Nginx khusus `arvedeploy.conf` tanpa menghapus default site atau vhost lain.
-8. Menerbitkan TLS otomatis bila `--acme-email` diisi.
-9. Me-restart hanya service milik ARVEDEPLOY.
-
-Toolchain Go 1.22.12 / Node.js 20.18.1 disediakan untuk source build: installer memakai versi sistem yang memenuhi syarat, atau mengunduh toolchain terpin ke `/opt/arvedeploy-toolchain` dengan verifikasi SHA-256. Toolchain sistem yang dipakai aplikasi lain tidak diubah. Build memakai `GOTOOLCHAIN=local`, jadi versi yang lebih baru harus dipasang eksplisit.
-
-Untuk VPS offline atau deployment yang hanya mengunggah artifact (build di CI eksternal), tambahkan `--skip-toolchain`. Installer tidak mengunduh Go/Node; deployment artifact tetap berjalan, tetapi source build akan gagal sampai toolchain dipasang manual.
-
-### Cek dulu tanpa mengubah server
+Atau satu baris:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | bash -s -- --dry-run --domain panel.example.com
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh | sudo bash
 ```
 
-`--dry-run` menampilkan status Nginx/PostgreSQL, port terpakai, instalasi lama, dan rencana perubahan, lalu keluar tanpa menyentuh host.
+Installer menanyakan **email** dan **password** owner (Enter = password dibuat otomatis), lalu memasang Nginx, PostgreSQL, layanan ARVEDEPLOY, firewall port aplikasi, dan perintah `arvedeploy`. Di akhir terminal menampilkan:
+
+```
+==================================================================
+ ARVEDEPLOY is ready
+==================================================================
+Panel    : http://103.10.20.30:24817/k3m9x2qa
+Domain   : http://panel.domainmu.com:24817/k3m9x2qa
+Email    : kamu@email.com
+Password : ********
+------------------------------------------------------------------
+Show the address again : arvedeploy info
+Reset the password     : arvedeploy password
+Connect GitHub         : arvedeploy connect github
+All commands           : arvedeploy help
+==================================================================
+```
+
+Catat password itu: setelah akun dibuat, password tidak disimpan lagi di server. Kalau lupa: `arvedeploy password`.
 
 ### Opsi installer
 
 | Opsi | Default | Keterangan |
 |---|---|---|
-| `--domain HOSTNAME` | — | Domain dashboard |
-| `--admin-email EMAIL` | — | Wajib saat instalasi pertama |
-| `--admin-password PASS` | dibuat otomatis | Minimal 12 karakter |
-| `--acme-email EMAIL` | — | Mengaktifkan TLS otomatis |
-| `--access both\|domain\|ip` | `both` | Mode akses dashboard |
+| `--admin-email EMAIL` | ditanyakan | Wajib di instalasi pertama non-interaktif |
+| `--admin-password PASS` | ditanyakan / dibuat | Minimal 12 karakter |
+| `--panel-port PORT\|random\|classic` | `random` (instalasi baru) | Port panel; `classic` = panel di port 80 |
+| `--domain HOSTNAME` | — | Domain panel (opsional) |
+| `--acme-email EMAIL` | — | Email Let's Encrypt untuk HTTPS |
 | `--ssl auto\|manual\|off` | `auto` | Mode TLS |
-| `--release-version VER` | `0.1.0` | Versi yang dipasang |
-| `--non-interactive` | mati | Tanpa prompt |
-| `--yes` | mati | Konfirmasi non-destruktif |
-| `--dry-run` | mati | Preflight saja |
-| `--skip-toolchain` | mati | Jangan unduh Go/Node; pakai toolchain yang ada atau artifact-only |
+| `--access both\|domain\|ip` | `both` | Mode akses panel |
+| `--skip-toolchain` | mati | Jangan unduh Go/Node saat instalasi |
+| `--non-interactive` | mati | Tanpa pertanyaan |
+| `--yes` | mati | Lewati konfirmasi |
+| `--dry-run` | mati | Hanya cek, tanpa mengubah server |
 
-Source dapat diarahkan lewat `ARVEDEPLOY_REPO_URL` dan `ARVEDEPLOY_INSTALL_REF`.
+Detail installer: [docs/INSTALL.md](docs/INSTALL.md).
 
 ---
 
-## ⌨️ Perintah `arve`
+## 🔐 Alamat Panel (seperti aaPanel)
+
+Panel berjalan di **port sendiri dengan kode masuk acak**, misalnya `http://IP:24817/k3m9x2qa`.
+
+- Buka alamat lengkap itu sekali per browser. Tanpa kode, panel menjawab 404 seolah tidak ada.
+- Port 80 hanya melayani domain aplikasi; IP tanpa domain tidak menampilkan apa pun.
+- Webhook GitHub tetap diterima tanpa kode masuk (diverifikasi lewat signature).
+- Izinkan port panel di firewall cloud/security group. Bila `ufw` aktif, installer membukanya otomatis.
+
+```bash
+arvedeploy info                  # tampilkan alamat panel lagi
+arvedeploy panel port 8888       # pindah ke port 8888 (atau: random)
+arvedeploy panel reset-entry     # kode masuk baru; link lama tidak berlaku
+arvedeploy panel classic         # panel di port 80 tanpa kode masuk
+```
+
+---
+
+## ⌨️ Perintah `arvedeploy`
 
 Semua pengelolaan server lewat satu perintah (otomatis memakai `sudo`):
 
 ```bash
-arve help                      # daftar perintah
-arve info                      # alamat panel, domain, email owner
-arve password                  # reset password owner (Enter = dibuat otomatis)
-arve status                    # status layanan, health, versi
-arve logs api -f               # log API live (api | worker | nginx | install)
-arve connect github            # wizard GitHub App: login GitHub, akses repo, auto deploy
-arve disconnect github
-arve panel port 8888           # panel di port lain (atau: random | classic | reset-entry)
-arve domain apps sslip         # alamat otomatis <project>.<IP>.sslip.io (atau domain sendiri / off)
-arve toolchain                 # Go, Node.js, PHP, MariaDB
-arve toolchain install php
-arve backup                    # backup terenkripsi
-arve restore FILE
-arve update                    # pasang versi terbaru dari GitHub
+arvedeploy help                      # daftar perintah
+arvedeploy info                      # alamat panel, domain, email owner
+arvedeploy password                  # reset password owner (Enter = dibuat otomatis)
+arvedeploy status                    # status layanan, health check, versi
+arvedeploy logs api -f               # log live: api | worker | nginx | install
+arvedeploy connect github            # hubungkan GitHub App (login GitHub, repo, auto deploy)
+arvedeploy disconnect github
+arvedeploy panel port 8888           # atau: random | classic | reset-entry
+arvedeploy domain apps sslip         # alamat otomatis <project>.<IP>.sslip.io
+arvedeploy domain apps apps.domainmu.com
+arvedeploy toolchain                 # Go, Node.js, PHP, MariaDB
+arvedeploy toolchain install php
+arvedeploy backup                    # backup terenkripsi
+arvedeploy restore FILE
+arvedeploy update                    # pasang versi terbaru dari GitHub
 ```
 
-`arve connect github` menampilkan isian yang perlu dimasukkan saat membuat GitHub App (URL webhook, secret, permission), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Semua bisa juga lewat opsi: `arve connect github --app-id 123 --slug nama-app --key /root/app.pem --client-id Iv1.xxx --client-secret xxx --allow usernamekamu`. Kalau panel belum memakai HTTPS, login GitHub memakai kode perangkat (github.com/login/device).
+---
 
-## 🔐 Setelah Instalasi
-
-### Alamat panel (seperti aaPanel)
-
-Instalasi baru menaruh panel di **port sendiri dengan jalur masuk acak**, dan alamatnya dicetak di akhir instalasi:
-
-```
-Panel:  http://103.10.20.30:24817/k3m9x2qa
-```
-
-- Buka alamat lengkap itu sekali per browser. Tanpa jalur masuk, panel menjawab 404 seolah tidak ada.
-- Port 80 hanya melayani domain aplikasi; IP tanpa domain tidak menampilkan apa pun.
-- Webhook GitHub tetap jalan tanpa jalur masuk (diverifikasi lewat signature).
-- Izinkan port panel di firewall cloud/security group. Bila `ufw` aktif, installer membukanya otomatis.
-
-Perintah:
+## 🐙 Menghubungkan GitHub
 
 ```bash
-sudo arvedeploy-panel info            # tampilkan alamat panel
-sudo arvedeploy-panel enable 8888     # pindah ke port tertentu (atau tanpa angka: acak)
-sudo arvedeploy-panel reset-entry     # jalur masuk baru; link lama tidak berlaku
-sudo arvedeploy-panel disable         # mode lama: panel di port 80
+arvedeploy connect github
 ```
 
-Saat install bisa langsung memilih: `--panel-port 8888`, `--panel-port random`, atau `--panel-port classic`. Instalasi lama yang di-upgrade tetap di port 80 sampai kamu menjalankan `arvedeploy-panel enable`. Setelah pindah port, perbarui URL webhook/callback di GitHub App ke alamat baru (`http://IP:PORT`).
+Wizard menampilkan isian untuk membuat GitHub App di `github.com/settings/apps/new` (URL webhook, webhook secret, permission, Device Flow), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Setelah itu:
 
+1. Pasang app ke repository: `https://github.com/apps/<slug>/installations/new`.
+2. Login panel dengan GitHub (kode di `github.com/login/device` bila panel masih HTTP).
+3. Buat project dari repository. Setiap push ke branch project akan build dan deploy otomatis.
 
-1. Buka `https://panel.example.com`.
-2. Login dengan akun owner yang dibuat installer. Ganti password setelah login pertama.
-3. Hubungkan GitHub (khusus owner): **Settings → GitHub**, tempel Personal Access Token dengan scope `repo` (atau token GitHub App installation). Token diverifikasi, dienkripsi AES-256-GCM dengan master key, dan tidak pernah ditampilkan kembali.
-4. Buat **Project**, lalu **Environment** (mis. `production`).
-5. Isi `repo_full_name`, branch, dan runtime (`react-static` atau `go-binary`). Untuk static isi `output_dir` bila output bukan `dist`; untuk Go isi `build_target` bila main package bukan root (mis. `cmd/api`).
-6. Tambahkan environment variable (terenkripsi AES-256-GCM).
-7. Deploy: commit branch akan di-checkout dan di-build, atau upload artifact manual. Pantau health check dan log build/deploy real-time.
-8. Rollback tersedia dari dashboard bila release baru gagal.
+Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /root/app.pem --client-id Iv1.xxx --client-secret xxx --allow usernamekamu`. Panduan lengkap: [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
 
-Password owner yang dibuat otomatis hanya ditampilkan sekali di terminal installer dan tidak ditulis ke log. Token GitHub juga tidak pernah ditulis ke log atau response API.
+---
 
-### Deploy dari source
+## 🚢 Deploy Project
 
-- Webhook `push` pada branch project selalu memicu build ulang dari commit tersebut; artifact staging lama tidak dipakai.
-- Deploy manual tanpa `commit_sha` akan me-resolve head branch lewat `git ls-remote`.
-- `react-static`: `npm ci` (atau `npm install` bila tanpa lockfile) lalu `npm run build`; output diambil dari `output_dir` (default `dist`) dan wajib berisi `index.html`.
-- `go-binary`: `go build -trimpath -buildvcs=false` pada `build_target` (default `.`); binary dijalankan sebagai `app`.
-- Hanya `github.com` yang didukung. Submodule, Git LFS, pnpm/yarn, dan private Go module belum didukung.
-- Upload artifact manual tetap tersedia untuk build yang dilakukan di CI eksternal.
+1. **New Project** → pilih repository dan branch, lalu jenis project (React/Vite, Go, Next.js, Laravel, WordPress).
+2. **Environment**: isi variabel (terenkripsi AES-256-GCM). Laravel/WordPress: **Buat database** untuk MariaDB otomatis.
+3. **Domain**: tambahkan domain sendiri (HTTPS otomatis), atau aktifkan alamat otomatis dengan `arvedeploy domain apps sslip` tanpa membeli domain.
+4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Pantau log build dan deploy secara real-time.
+5. **Rollback** ke release sebelumnya kapan saja dari dashboard.
+
+Ringkas per jenis:
+
+- **React/Vite**: `npm ci` / `npm install` lalu `npm run build`; output `dist` wajib berisi `index.html`.
+- **Go**: `go build -trimpath` pada `build_target` (default `.`).
+- **Next.js**: `next build` dengan `output: 'standalone'`; server dijalankan di `127.0.0.1`.
+- **Laravel**: `composer install --no-dev`, build Vite bila ada `package.json`, `php artisan migrate --force` sebelum traffic dipindah; scheduler (satu per project) dan queue worker berjalan otomatis; `storage/`, SQLite, dan `APP_KEY` disimpan permanen di luar release.
+- **WordPress**: `wp-config.php` dibuat dari Environment; upload media permanen di luar release; instal/update plugin dari wp-admin dimatikan (lewat Git); WP-Cron dijalankan tiap menit.
+
+Upload artifact manual (tar.gz) tetap tersedia untuk build di CI luar. Detail: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) dan [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
 
 ---
 
 ## 🛡 Isolasi dan Keamanan
 
-- Setiap aplikasi native berjalan sebagai **`DynamicUser`** (UID transient per aplikasi) dengan **group per project** `arvedeploy-app-<key>`. Tidak ada lagi user/group bersama antar aplikasi.
-- Setiap aplikasi dijalankan sebagai transient systemd unit dengan:
-  - `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`;
-  - `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`;
-  - `CapabilityBoundingSet=`, `RestrictNamespaces`, `PrivateDevices`, `PrivateIPC`;
-  - `MemoryMax=256M`, `CPUQuota=80%`, `TasksMax=64`;
-  - `Restart=on-failure` dan `RestartSec=3`.
-- Release code bersifat **read-only** (`ReadOnlyPaths`). Writable state dan cache berada di `/var/lib/arvedeploy/apps/<key>` dan `/var/cache/arvedeploy/apps/<key>` (owner `root:<group project>`, mode `0770`), terpisah dari release.
-- Satu aplikasi tidak dapat membaca release project lain: release `0750`/`0640`, hanya group project-nya yang dapat masuk. Aset static bersifat publik karena disajikan Nginx.
-- Environment aplikasi ditulis ke file mode `0600` di luar release; aplikasi tidak dapat membaca kredensial control plane (`/etc/arvedeploy/arvedeploy.env`, DSN, master key, webhook secret).
-- Helper privileged `arvedeploy-runtime` hanya menerima unit dan path tervalidasi di bawah `/var/lib/arvedeploy/releases`.
-- Worker hanya menulis site Nginx di `/etc/nginx/arvedeploy.d`; tidak ada akses tulis ke seluruh `/etc/nginx` atau `/etc/letsencrypt`. Certbot menulis sertifikat sebagai root lewat wrapper terbatas.
-- Helper privileged `arvedeploy-build` melakukan checkout dan build sebagai `arvedeploy-apps` dalam transient systemd unit dengan `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `ReadWritePaths` hanya workspace, `MemoryMax=1G`, `CPUQuota=200%`, `TasksMax=256`, dan `RuntimeMaxSec=1200`. Perintah build bersifat tetap per preset, bukan shell bebas.
-- Token GitHub disimpan terenkripsi dan diteruskan ke git lewat environment config, bukan argumen proses; file token mode `0600` dihapus setelah checkout dan tidak pernah dilog.
-- Certbot dijalankan lewat wrapper allowlist: hanya `certonly --webroot` untuk domain/email valid; opsi config, hook, plugin, path alternatif, dan wildcard ditolak.
-- Installer tidak menghapus site Nginx lain, tidak mengubah konfigurasi PostgreSQL global, dan menolak konflik domain/port.
-- Secret tidak ditulis ke log installer maupun log aplikasi.
+- Panel tersembunyi di balik port dan kode masuk acak; password owner tidak disimpan sebagai teks setelah instalasi.
+- Setiap aplikasi berjalan sebagai **`DynamicUser`** di unit systemd sendiri dengan `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `RestrictSUIDSGID`, tanpa capability, dibatasi `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`.
+- Release read-only. Data aplikasi di `/var/lib/arvedeploy/apps/<project>` (berbagi antar release lewat ACL grup project).
+- Port aplikasi `30000–39999` hanya bisa diakses lewat Nginx (firewall nftables `arvedeploy-firewall`).
+- Build berjalan di sandbox systemd terpisah sebagai user sementara per build (`MemoryMax=1G`, `CPUQuota=200%`, batas waktu 20 menit), dengan perintah tetap per jenis project.
+- Deploy, rollback, dan restart memakai lock per project, sehingga tidak saling menimpa konfigurasi Nginx.
+- Unduhan toolchain dan inti WordPress diverifikasi checksum.
+- Secret (env var, token GitHub, password database) dienkripsi dan tidak ditulis ke log.
+
+Detail: [docs/SECURITY.md](docs/SECURITY.md).
 
 ---
 
 ## 🔧 Operasional
 
-### Status dan log service
+### Status dan log
 
 ```bash
-sudo systemctl status arvedeploy-api arvedeploy-worker
-sudo journalctl -u arvedeploy-api -f
-sudo journalctl -u arvedeploy-worker -f
+arvedeploy status
+arvedeploy logs api -f
+arvedeploy logs worker -f
+systemctl list-units 'arvedeploy-app-*'      # proses aplikasi
 ```
 
-### Aplikasi native
+Log aplikasi juga ada di `/var/lib/arvedeploy/releases/<project>/logs/`.
+
+### Backup dan restore
 
 ```bash
-systemctl list-units 'arvedeploy-app-*'
-sudo journalctl -u 'arvedeploy-app-<project>-<release>' -f
+arvedeploy backup                     # menanyakan passphrase (min 12 karakter)
+arvedeploy restore /var/backups/arvedeploy/arvedeploy-backup-<waktu>.tar.gz.enc
 ```
 
-Log aplikasi juga tersedia di `/var/lib/arvedeploy/releases/<project>/logs/`.
+Backup mencakup database ARVEDEPLOY, konfigurasi, data aplikasi (upload, storage, SQLite), dan database MariaDB project. Simpan salinannya di luar server. Detail: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 
-### Backup terenkripsi
+### Update ARVEDEPLOY
 
 ```bash
-sudo ARVEDEPLOY_BACKUP_PASSPHRASE='passphrase-kuat' bash scripts/backup.sh
+arvedeploy update
 ```
 
-Backup mencakup metadata PostgreSQL, `/etc/arvedeploy`, dan daftar release aktif. Retensi default 7 hari; lokasi dapat diubah lewat `ARVEDEPLOY_BACKUP_DIR`.
-
-### Restore
-
-```bash
-sudo ARVEDEPLOY_BACKUP_PASSPHRASE='passphrase-kuat' \
-  bash scripts/restore.sh /var/backups/arvedeploy/arvedeploy-backup-<timestamp>.tar.gz.enc
-```
-
-Restore menghentikan API/worker sementara, memulihkan database dan konfigurasi, lalu menyalakan kembali service.
-
-### Upgrade
-
-Jalankan ulang command installer yang sama. Installer idempotent, mem-backup konfigurasi ARVEDEPLOY sebelum menimpa, dan tidak menyentuh data atau site aplikasi lain.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | sudo bash -s -- --domain panel.example.com
-```
+Data, project, dan aplikasi yang berjalan tidak tersentuh; hanya panel/API yang restart sebentar. Server yang dipasang sebelum perintah `arvedeploy` ada: lihat [docs/UPGRADE.md](docs/UPGRADE.md).
 
 ### Uninstall
 
 ```bash
-# Service dan binary dihapus; database, release, dan backup dipertahankan
-sudo bash scripts/uninstall.sh
-
-# Hapus seluruh data (butuh konfirmasi ketik DELETE_ALL_DATA)
-sudo bash scripts/uninstall.sh --purge-data
+sudo ./scripts/uninstall.sh                 # hapus layanan; data dipertahankan
+sudo ./scripts/uninstall.sh --purge-data    # hapus semua data (konfirmasi DELETE_ALL_DATA)
 ```
-
-Uninstall menghentikan hanya unit `arvedeploy-*`; aplikasi dan service lain tidak disentuh.
 
 ---
 
-## ⚠️ Batasan Produksi
+## ⚠️ Batasan
 
-- **Bukan zero-downtime universal.** Aplikasi yang butuh migrasi database atau startup lama harus ditangani di level aplikasi.
-- Hanya `react-static` dan `go-binary` yang didukung. Runtime lain ditolak.
-- Source build hanya mendukung `github.com` dengan perintah npm/go tetap; monorepo, submodule, Git LFS, pnpm/yarn, private Go module, dan Docker belum didukung.
-- Build berjalan di host yang sama dengan control plane. Sandbox systemd dan cgroup membatasi dampak, tetapi build masih memakai user bersama `arvedeploy-apps`; worker memproses job secara serial dan workspace di-`chown` ke worker setelah build. Ini bukan isolasi sekuat VM/per-build untuk kode yang tidak dipercaya.
-- Queue job belum memiliki batas jumlah `pending` eksplisit; `ARVEDEPLOY_BUILD_CONCURRENCY` saat ini bersifat informatif, bukan gate (worker serial).
-- Worker mungkin tidak dapat membaca expiry sertifikat di `/etc/letsencrypt/live` (biasanya `0700 root`); status expiry dapat gagal (fail-closed).
-- Satu instance ARVEDEPLOY per server; rate limiter masih in-memory.
-- PostgreSQL wajib di produksi; mode in-memory hanya untuk development.
-- Jalur host nyata (systemd/cgroup, sudo boundary, checkout/build GitHub asli, certbot, installer di host bersih, reboot) belum diuji end-to-end. Uji staging wajib sebelum produksi.
-- PostgreSQL integration test sudah dijalankan terhadap PostgreSQL 14 sementara; host E2E dan benchmark 1 vCPU/2 GB belum.
-- Selalu uji deployment dan rollback di environment staging sebelum produksi.
+- Migration Laravel berjalan saat release lama masih melayani dan tidak di-rollback otomatis; buat migration yang kompatibel ke belakang.
+- `php artisan storage:link` belum didukung (release read-only).
+- Source build hanya dari `github.com`; pnpm/yarn, submodule, Git LFS, private Go module, dan Docker belum didukung.
+- Build berjalan di server yang sama dengan aplikasi; sandbox membatasi dampaknya, tetapi bukan isolasi setingkat VM.
+- Satu instance ARVEDEPLOY per server.
+- Login GitHub lewat redirect web butuh panel HTTPS; di panel HTTP gunakan kode perangkat.
 
 ---
 
@@ -272,25 +242,19 @@ Uninstall menghentikan hanya unit `arvedeploy-*`; aplikasi dan service lain tida
 
 | Dokumen | Isi |
 |---|---|
-| [INSTALLATION.md](INSTALLATION.md) | Panduan instalasi operasional dan verifikasi |
-| [INSTALL.md](docs/INSTALL.md) | Desain installer, opsi, preflight, uninstall |
-| [UPGRADE.md](docs/UPGRADE.md) | Upgrade, verifikasi, dan rollback control plane |
-| [GITHUB_APP.md](docs/GITHUB_APP.md) | Login GitHub, GitHub App, auto deploy, URL otomatis, zero-downtime |
-| [BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Backup terenkripsi, restore, dan recovery |
-| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy aplikasi, domain, env, rollback |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Arsitektur, data flow, model keamanan |
-| [SECURITY.md](docs/SECURITY.md) | Threat model dan hardening |
-| [SPEC.md](docs/SPEC.md) | Spesifikasi API dan skema database |
-| [ROADMAP.md](docs/ROADMAP.md) | Rencana fitur |
+| [INSTALLATION.md](INSTALLATION.md) | Langkah instalasi dan verifikasi |
+| [docs/INSTALL.md](docs/INSTALL.md) | Detail installer, opsi, preflight, uninstall |
+| [docs/UPGRADE.md](docs/UPGRADE.md) | Update dan rollback ARVEDEPLOY |
+| [docs/GITHUB_APP.md](docs/GITHUB_APP.md) | GitHub App, login, auto deploy, Next.js, Laravel, WordPress, database, toolchain |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy aplikasi, domain, env, rollback |
+| [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) | Backup terenkripsi dan restore |
+| [docs/SECURITY.md](docs/SECURITY.md) | Model keamanan dan hardening |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Arsitektur dan alur data |
+| [docs/SPEC.md](docs/SPEC.md) | API dan skema database |
+| [CHANGELOG.md](CHANGELOG.md) | Riwayat perubahan |
 
 ---
 
 ## 📄 Lisensi
 
 MIT License — lihat [LICENSE](LICENSE).
-
----
-
-<p align="center">
-  Dibangun untuk operator yang ingin kontrol penuh atas deployment di VPS sendiri.
-</p>

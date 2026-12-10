@@ -22,7 +22,7 @@ Nginx -> ARVEDEPLOY API -> PostgreSQL job queue
   artifact upload                arvedeploy-build (sudo)
   (CI eksternal)                        |
           |                     checkout commit + build
-          |                     sebagai arvedeploy-apps
+          |                     sebagai DynamicUser per build
           |                             |
           +--------------+--------------+
                          v
@@ -47,13 +47,20 @@ Browser -> Nginx -> Dashboard static / API
 | API/worker Go | systemd | Overhead rendah, restart terkontrol |
 | Dashboard | Static via Nginx | Tidak perlu Node saat runtime |
 | Go project | Native (`DynamicUser` + group per project) | systemd transient unit + cgroup limit + sandbox |
+| Next.js | Native Node.js (`node server.js`, standalone) | Sama seperti Go |
+| Laravel / WordPress | Native FrankenPHP (PHP 8) | Sama seperti Go; data di direktori state project |
 | React SPA | Static | Tidak perlu process per project |
-| Source build | systemd transient (`arvedeploy-apps`) | Kode repo tidak berjalan sebagai worker/root |
-| Next.js | Tidak didukung | Ditolak eksplisit sampai runtime/isolasi teruji |
+| Source build | systemd transient (`DynamicUser` per build) | Kode repo tidak berjalan sebagai worker/root |
+| Toolchain | `/opt/arvedeploy-toolchain` (Go, Node.js, PHP) | Versi tetap, checksum diverifikasi, dipasang saat dibutuhkan |
+| Database aplikasi | MariaDB lokal (opsional) | Satu database + user per project |
+| Docker | Tidak didukung | Ditolak eksplisit |
 | Terminal | Belum tersedia | Jangan tampilkan sebagai fitur aktif |
 
 ## 4. Network boundaries
-- Public ingress hanya 80/443 (dan SSH yang dikendalikan operator).
+- Public ingress: 80/443 untuk domain aplikasi, port panel (dengan kode masuk),
+  dan SSH yang dikendalikan operator.
+- Port aplikasi `30000–39999` diblokir dari luar oleh `arvedeploy-firewall`
+  (nftables); hanya loopback/Nginx yang dapat menjangkaunya.
 - PostgreSQL bind ke localhost/private socket; tidak diekspos publik.
 - API internal bind localhost di belakang Nginx.
 - Runtime aplikasi bind ke localhost; Nginx menjadi ingress.
@@ -77,7 +84,8 @@ entrypoint, dan environment file, lalu membuat transient systemd unit dengan:
 - `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`,
   `RestrictSUIDSGID`, `CapabilityBoundingSet=`, `RestrictNamespaces`,
   `PrivateDevices`, `PrivateIPC`;
-- `MemoryMax=256M`, `CPUQuota=80%`, `TasksMax=64`, `Restart=on-failure`.
+- `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`, `Restart=on-failure`,
+  `UMask=0007`; state dibagi antar release lewat ACL default group project.
 
 Environment aplikasi berada di file mode `0600` di luar release directory.
 Control-plane env (`/etc/arvedeploy/arvedeploy.env`) dan secret tidak pernah
@@ -92,9 +100,11 @@ Worker memanggil `arvedeploy-build` lewat sudo. Helper hanya menerima perintah
 - branch dan SHA divalidasi; checkout diverifikasi cocok dengan SHA;
 - workspace harus di bawah `/var/lib/arvedeploy/builds`;
 - output dir dan build target harus path relatif yang aman;
-- preset hanya `react-static` dan `go-binary` dengan perintah tetap.
+- preset yang didukung (`react-static`, `go-binary`, `nextjs-node`,
+  `laravel`, `wordpress`) dengan perintah tetap; toolchain yang belum ada
+  dipasang lebih dulu lewat `arvedeploy-toolchain ensure`.
 
-Checkout dan build berjalan sebagai `arvedeploy-apps` dalam transient systemd
+Checkout dan build berjalan sebagai `DynamicUser` per build dalam transient systemd
 unit dengan `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`,
 `PrivateTmp`, `ReadWritePaths` hanya workspace, `MemoryMax=1G`,
 `CPUQuota=200%`, `TasksMax=256`, dan `RuntimeMaxSec=1200`. Token GitHub
@@ -103,8 +113,10 @@ dihapus setelah checkout.
 
 ## 5. Project lifecycle
 `created -> configured -> ready -> deploying -> active`
-Deployment baru berjalan paralel sebagai candidate hanya bila resource
-memungkinkan. Status akhir: `succeeded`, `failed`, `cancelled`, atau
+Deployment baru berjalan paralel sebagai candidate (port baru) sampai health
+check lulus, lalu traffic dipindah dan release lama dihentikan setelah drain.
+Deploy, rollback, dan restart per project diserialisasi dengan advisory lock
+PostgreSQL. Status akhir: `succeeded`, `failed`, `cancelled`, atau
 `rolled_back`.
 Project dapat `paused`, `archived`, atau `degraded` tanpa menghapus release dan
 data.

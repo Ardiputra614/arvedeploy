@@ -2,6 +2,14 @@
 
 Tanggal: 2026-12-08
 
+
+## Update 2026-12-10 — Perintah `arvedeploy`, panel port, login di akhir instalasi
+
+- Perintah `arvedeploy` (help, info, password, status, logs, connect/disconnect github, panel, domain apps, toolchain, backup, restore, update, version).
+- Panel di port sendiri dengan kode masuk acak (instalasi baru); `--panel-port`.
+- Installer menanyakan password owner, menampilkan alamat/email/password di akhir, dan menghapus password bootstrap dari file env.
+- Pengujian: perintah dan reset password diuji lokal (termasuk PostgreSQL sungguhan). Full E2E belum dijalankan untuk perubahan ini karena GitHub Actions tidak aktif di repository saat ini.
+
 ## Update 2026-12-09 (malam) — Laravel, WordPress, toolchain, MariaDB, backup data aplikasi (branch `feature/laravel`, `feature/wordpress`)
 
 - **Toolchain otomatis**: Go, Node.js, PHP (FrankenPHP 1.13.1 + Composer 2.11.3, checksum dari API GitHub/getcomposer.org) dan MariaDB (paket Ubuntu). Dipasang saat build membutuhkannya; tab Toolchain di dashboard.

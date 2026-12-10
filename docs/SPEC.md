@@ -121,20 +121,23 @@ Status akhir: `FAILED`, `CANCELLED`, `SUPERSEDED`, `ROLLED_BACK`.
 
 Build di CI dilacak sebagai status eksternal dari GitHub, bukan state di VPS. Setiap transisi dicatat di database dan aman diulang setelah worker restart.
 
-Blue-green membutuhkan resource ganda sementara. Jika tidak cukup, deployment ditolak atau menggunakan strategi restart terkontrol yang dinyatakan jelas—bukan mengklaim zero downtime.
+Release baru berjalan berdampingan dengan release lama sampai health check lulus; traffic dipindah lalu release lama dihentikan setelah drain. Deploy ditolak lebih dulu bila disk atau RAM bebas tidak cukup untuk release baru.
 
 ## 9. Runtime presets
 | Preset | Cara menjalankan | Catatan |
 |---|---|---|
 | `react-static` | Nginx static release | **Didukung**; build di CI/source |
 | `go-binary` | systemd native | **Didukung**; binary immutable, user non-root |
+| `nextjs-node` | Node.js native via systemd (`output: 'standalone'`) | **Didukung** |
+| `laravel` | FrankenPHP native via systemd | **Didukung**; migrate, scheduler, queue worker |
+| `wordpress` | FrankenPHP native via systemd | **Didukung**; repo lengkap atau `wp-content` |
 | `go-container` | Docker terbatas | **Belum didukung**; API dan manifest menolak |
-| `nextjs-node` | Node runtime native via systemd | **Belum didukung**; API dan manifest menolak |
 | `go-react-embedded` | satu binary Go | **Belum didukung**; API dan manifest menolak |
 
-Hanya `react-static` dan `go-binary` yang boleh dibuat sebagai project atau
-dikirim sebagai manifest artifact. Preset lain ditolak di boundary API agar
-tidak ada project yang dibuat lalu gagal jauh di worker.
+Preset yang belum didukung ditolak di boundary API agar tidak ada project yang
+dibuat lalu gagal jauh di worker. Endpoint tambahan: `GET /api/v1/toolchains`,
+`POST /api/v1/toolchains/{name}/install` (owner), `GET|POST
+/api/v1/projects/{id}/database` (database MariaDB per project).
 
 ## 10. Resource controls
 - Cgroup/container memory, CPU, PID limit untuk container.

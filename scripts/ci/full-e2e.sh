@@ -417,13 +417,13 @@ NEW_ENTRY="$(sed -n 's/^PANEL_ENTRY=//p' /etc/arvedeploy/panel.env)"
 log "nginx config is valid"
 nginx -t
 
-log "arve command line"
-arve help | grep -q "arve connect github" || fail "arve help"
-arve status | grep -q "arvedeploy-api" || fail "arve status"
-arve info | grep -q "^Panel    : " || fail "arve info"
-arve domain apps apps.arve-e2e.test >/dev/null || fail "arve domain apps"
-grep -q "^ARVEDEPLOY_APPS_DOMAIN='apps.arve-e2e.test'" "${ENV_FILE}" || fail "arve did not set the apps domain"
-curl -fsS "${API}/healthz" >/dev/null || fail "API unhealthy after arve changed the config"
+log "arvedeploy command line"
+arvedeploy help | grep -q "arvedeploy connect github" || fail "arvedeploy help"
+arvedeploy status | grep -q "arvedeploy-api" || fail "arvedeploy status"
+arvedeploy info | grep -q "^Panel    : " || fail "arvedeploy info"
+arvedeploy domain apps apps.arve-e2e.test >/dev/null || fail "arvedeploy domain apps"
+grep -q "^ARVEDEPLOY_APPS_DOMAIN='apps.arve-e2e.test'" "${ENV_FILE}" || fail "arvedeploy did not set the apps domain"
+curl -fsS "${API}/healthz" >/dev/null || fail "API unhealthy after arvedeploy changed the config"
 
 log "owner password reset from the terminal (signs out every session)"
 login_code() { curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \

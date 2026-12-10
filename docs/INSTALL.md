@@ -1,7 +1,7 @@
 # Installation & Installer Design
 
 ## 1. Status
-Dokumen ini menetapkan perilaku `install.sh`; installer produksi baru boleh dipublikasikan setelah implementasi dan uji idempotency/security selesai. Installer memerlukan binary/API dan dashboard release yang telah dibangun. Dokumen ini tidak menyatakan bahwa artifact tersebut sudah tersedia.
+Dokumen ini menjelaskan perilaku `scripts/install.sh`. Installer membangun backend dan dashboard dari source bila binary belum tersedia, dan aman dijalankan ulang untuk update. Langkah singkat ada di [INSTALLATION.md](../INSTALLATION.md).
 
 ## 2. Target
 - Ubuntu Server LTS 64-bit yang masuk daftar dukungan release.
@@ -9,12 +9,13 @@ Dokumen ini menetapkan perilaku `install.sh`; installer produksi baru boleh dipu
 - Akses root/sudo dan koneksi internet.
 - DNS domain diarahkan ke IP VPS untuk SSL otomatis.
 
-## 3. Mode akses dashboard
-Default `both`:
-- Akses IP: `http://IP-VPS` untuk bootstrap/akses darurat sesuai kebijakan.
-- Akses domain: `https://deploy.example.com` setelah DNS valid dan sertifikat terbit.
-- Domain menjadi origin canonical untuk cookie secure, OAuth callback, dan webhook URL.
-- Jangan mengizinkan sesi login yang sama berpindah origin secara tidak aman.
+## 3. Alamat panel
+- **Instalasi baru (default):** panel di port sendiri yang dipilih acak, dengan kode masuk 8 karakter: `http://IP:PORT/kode`. Tanpa kode, semua URL panel menjawab 404. Port 80 hanya melayani domain aplikasi. Diatur oleh `arvedeploy-panel` / `arvedeploy panel ...`; pengaturan disimpan di `/etc/arvedeploy/panel.env` (0600).
+- **Upgrade dari versi lama:** panel tetap di port 80 sampai operator menjalankan `arvedeploy panel port random`.
+- `--panel-port PORT|random|classic` memilih saat instalasi; `classic` = panel di port 80 tanpa kode masuk.
+- Webhook GitHub (`/api/v1/webhooks/`) tidak memerlukan kode masuk karena diverifikasi signature.
+- `--domain` menjadi origin canonical (cookie, OAuth callback, webhook URL). Login GitHub lewat redirect web membutuhkan origin HTTPS; tanpa HTTPS gunakan device flow.
+- Bila `ufw` aktif, port panel dibuka otomatis; firewall cloud/security group harus dibuka manual.
 
 ## 4. SSL otomatis
 - Pasang Certbot/plugin Nginx atau ACME client yang dipilih dan dipin.
@@ -40,18 +41,22 @@ Default `both`:
 12. Aktifkan firewall hanya untuk port yang diperlukan; jangan mengubah SSH tanpa persetujuan.
 13. Konfigurasikan domain/SSL bila DNS valid.
 14. Start service dan jalankan health check.
-15. Cetak URL, status TLS, lokasi log, dan langkah berikutnya tanpa mencetak secret.
+15. Hapus password bootstrap dari file env setelah akun owner terbentuk, lalu cetak ringkasan: alamat panel (IP dan domain), email owner, password (hanya di terminal, tidak di log installer), dan perintah `arvedeploy` berikutnya.
 
 ## 6. Instalasi satu command
 
 Installer dapat dijalankan langsung dari GitHub tanpa clone:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | sudo bash -s -- \
-      --domain deploy.example.com \
-      --admin-email admin@example.com \
-      --acme-email admin@example.com
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh | sudo bash
+```
+
+Installer menanyakan email dan password owner lewat terminal. Tanpa pertanyaan:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh \
+  | sudo bash -s -- --non-interactive --yes \
+      --admin-email admin@example.com --admin-password 'password-minimal-12'
 ```
 
 Saat dijalankan lewat pipe, installer mendeteksi bahwa source belum ada, meng-clone
@@ -62,13 +67,15 @@ tidak menggantung menunggu stdin.
 Preflight tanpa perubahan (tidak perlu root):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ardiputra614/ARVEDEPLOY/main/scripts/install.sh \
-  | bash -s -- --dry-run --domain deploy.example.com
+curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/scripts/install.sh \
+  | bash -s -- --dry-run
 ```
 
 `--dry-run` menampilkan OS, disk, status Nginx/PostgreSQL, port yang terpakai,
 keberadaan instalasi lama, dan file konfigurasi yang akan ditulis, lalu keluar
 tanpa menyentuh host.
+
+Toolchain lain (PHP lewat FrankenPHP + Composer, dan MariaDB) tidak dipasang saat instalasi; `arvedeploy-toolchain` memasangnya otomatis saat build atau database pertama membutuhkannya, atau manual lewat `arvedeploy toolchain install NAME`.
 
 Installer memastikan toolchain source build selalu tersedia. Jika `Go 1.22+`
 atau `Node.js 18+` tidak memenuhi syarat, installer mengunduh toolchain resmi
@@ -103,6 +110,7 @@ ARVEDEPLOY_REPO_URL=https://github.com/org/fork.git ARVEDEPLOY_INSTALL_REF=relea
 --release-version VERSION
 --admin-email EMAIL
 --admin-password PASS
+--panel-port PORT|random|classic
 --acme-email EMAIL
 --non-interactive
 --skip-docker
@@ -122,23 +130,25 @@ Nilai default: `--access both`, `--ssl auto`. Opsi `--yes` tidak boleh melewati 
 - Jangan menonaktifkan firewall/SSH security secara otomatis.
 
 ## 9. Upgrade
-- Download release baru ke staging.
-- Verifikasi checksum/signature.
-- Backup DB/config.
-- Jalankan migration yang kompatibel.
-- Ganti binary secara atomik, restart service, health check.
-- Jika gagal, restore binary sebelumnya; tangani migration dengan prosedur kompatibilitas/restore yang telah diuji.
+- `arvedeploy update [BRANCH]`: clone versi terbaru ke direktori sementara lalu menjalankan installer dengan `--yes`.
+- Pengaturan panel (`panel.env`), file env, database, dan data aplikasi dipertahankan; migration dijalankan ulang secara idempotent.
+- Backup dulu (`arvedeploy backup`). Prosedur lengkap: [UPGRADE.md](UPGRADE.md).
 
 ## 10. Uninstall
 `uninstall.sh` default hanya menghapus service, binary, helper, sudoers allowlist, dan konfigurasi Nginx milik ARVEDEPLOY (dashboard vhost, include snippet, dan site `proj_*.conf` di `/etc/nginx/arvedeploy.d`). Data PostgreSQL, backup, release aplikasi, state/cache, dan konfigurasi `/etc/arvedeploy` dipertahankan kecuali operator secara eksplisit memilih `--purge-data` dan mengonfirmasi daftar path yang akan dihapus. Uninstaller menjalankan `nginx -t` sebelum reload dan tidak menghapus default site atau vhost lain.
 
 ## 11. Port default
-- TCP 80/443: Nginx.
-- PostgreSQL: localhost/private only.
-- API: localhost/private only di belakang Nginx.
-- SSH: port yang sudah dikonfigurasi operator; jangan mengasumsikan 22.
+- Panel: port acak (atau pilihan operator) di Nginx, dengan kode masuk.
+- TCP 80/443: Nginx untuk domain aplikasi.
+- API `127.0.0.1:8080`: hanya lokal, di belakang Nginx.
+- Aplikasi `30000–39999`: hanya loopback; `arvedeploy-firewall.service` (nftables) menolak koneksi masuk dari luar.
+- PostgreSQL dan MariaDB: localhost only.
+- SSH: tidak diubah.
 
 ## 12. Validasi pasca-instalasi
+- `arvedeploy status`: API, worker, Nginx, PostgreSQL, firewall aktif dan health check OK.
+- `arvedeploy info` menampilkan alamat panel; membuka alamat itu menampilkan login, sementara alamat tanpa kode menjawab 404.
+- `/etc/arvedeploy/arvedeploy.env` tidak lagi berisi `ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD`.
 - `systemctl is-active arvedeploy-api` dan worker.
 - `nginx -t` dan status Nginx.
 - PostgreSQL menerima koneksi lokal dengan role aplikasi.
@@ -149,15 +159,15 @@ Nilai default: `--access both`, `--ssl auto`. Opsi `--yes` tidak boleh melewati 
 - `arvedeploy-runtime` dan `arvedeploy-build` terpasang di `/usr/local/sbin`
   dan hanya dapat dijalankan oleh user `arvedeploy` lewat sudo dengan argumen
   tervalidasi.
-- `/var/lib/arvedeploy/builds` ada, dimiliki `arvedeploy:arvedeploy-apps`,
-  mode setgid `2770`.
+- `/var/lib/arvedeploy/builds` ada dan hanya dapat diakses ARVEDEPLOY; setiap
+  build berjalan sebagai `DynamicUser` sementara.
 - `/etc/nginx/arvedeploy.d` ada, dimiliki `arvedeploy:arvedeploy`, mode `0750`,
   dan `/etc/nginx/conf.d/arvedeploy-sites.conf` meng-include
   `/etc/nginx/arvedeploy.d/*.conf`.
 - Toolchain `go` dan `npm` dapat dieksekusi dari PATH helper build
   (`/opt/arvedeploy-toolchain/{go,node}/bin` atau toolchain sistem yang
   memenuhi syarat).
-- Deploy pertama (`react-static` dari source/artifact dan `go-binary`)
+- Deploy pertama (React/Vite, Go, Next.js, Laravel, atau WordPress)
   menghasilkan unit `arvedeploy-app-*` dengan `DynamicUser=yes`,
   `SupplementaryGroups=arvedeploy-app-<key>`, `ReadOnlyPaths` untuk release,
   dan batas cgroup aktif.

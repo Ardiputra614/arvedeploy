@@ -3,9 +3,9 @@
 ## 1. Ringkasan
 ARVEDEPLOY adalah platform deployment self-hosted yang dipasang pada VPS milik pengguna. Platform menghubungkan GitHub, membangun atau menerima artefak aplikasi, mengatur runtime, Nginx, domain, SSL, health check, dan rollback melalui dashboard.
 
-> Status implementasi: saat ini hanya `react-static` dan `go-binary` yang
-> didukung. Next.js, Go + React embedded, dan Docker masih target roadmap dan
-> ditolak eksplisit oleh API serta validator manifest.
+> Status implementasi: React/Vite static, Go, Next.js (SSR), Laravel, dan
+> WordPress didukung dengan deploy tanpa downtime. Go + React embedded dan
+> Docker masih target roadmap dan ditolak eksplisit oleh API.
 
 ## 2. Masalah
 Deployment manual sering membutuhkan SSH, konfigurasi Nginx, pengelolaan proses, sertifikat TLS, dan prosedur rollback yang berbeda-beda. VPS kecil juga mudah kehabisan resource jika semua build dilakukan di server atau setiap project menjalankan banyak service pendukung.
@@ -13,7 +13,7 @@ Deployment manual sering membutuhkan SSH, konfigurasi Nginx, pengelolaan proses,
 ## 3. Sasaran
 - Deployment berbasis push ke branch yang dipilih.
 - Satu dashboard untuk beberapa project.
-- Mendukung Go, React SPA, Next.js, dan Go + React embedded.
+- Mendukung Go, React SPA, Next.js, Laravel, WordPress, dan (rencana) Go + React embedded.
 - Deployment gagal tidak merusak versi aktif.
 - Pengelolaan domain dan SSL otomatis.
 - Tetap ringan pada VPS 1 vCPU / 2 GB RAM.
