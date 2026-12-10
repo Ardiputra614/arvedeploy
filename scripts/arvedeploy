@@ -326,6 +326,8 @@ EOF
   fi
   [[ "${app_id}" =~ ^[0-9]+$ ]] || fail "App ID must be a number"
   [[ -n "${slug}" ]] || slug="$(ask "App slug (from github.com/apps/<slug>)")"
+  # Accept the public link too: https://github.com/apps/<slug>/
+  slug="${slug%/}"; slug="${slug##*/apps/}"; slug="${slug,,}"
   [[ "${slug}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "slug must be lowercase letters, digits and dashes"
   [[ -n "${key}" ]] || key="$(ask "Path to the private key .pem")"
   [[ -r "${key}" ]] || fail "cannot read ${key}"
