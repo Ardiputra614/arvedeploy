@@ -218,6 +218,17 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 		if err := e.stageGoBinary(workspace, unpacked); err != nil {
 			return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, err
 		}
+		if outputDir != "" {
+			// The app finds its frontend at ./public (its working directory
+			// is the release directory).
+			public := filepath.Join(unpacked, "public")
+			if err := os.MkdirAll(public, 0o750); err != nil {
+				return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, err
+			}
+			if err := e.stageStatic(workspace, outputDir, public); err != nil {
+				return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, err
+			}
+		}
 		entrypoint = "app"
 	case models.PresetNextJSNode:
 		if err := e.stageNextJS(workspace, unpacked); err != nil {

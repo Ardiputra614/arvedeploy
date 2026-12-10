@@ -133,9 +133,69 @@ func (c *Client) DetectRepo(ctx context.Context, token, owner, name, ref string)
 	}
 	d := DetectFrom(in)
 	if d == nil {
+		d = c.detectMonorepo(ctx, token, owner, name, ref, in.Root)
+	}
+	if d == nil {
 		return nil, ErrNotFound
 	}
 	return d, nil
+}
+
+// detectMonorepo looks for a Go module in a common backend folder and a web
+// frontend next to it (backend/ + frontend/).
+func (c *Client) detectMonorepo(ctx context.Context, token, owner, name, ref string, root map[string]string) *Detection {
+	for _, dir := range []string{"backend", "server", "api", "app", "go"} {
+		if root[dir] != "dir" {
+			continue
+		}
+		list, err := c.RepoDir(ctx, token, owner, name, dir, ref)
+		if err != nil {
+			continue
+		}
+		sub := RepoFiles{Root: map[string]string{}, Files: map[string]string{}}
+		for _, e := range list {
+			sub.Root[e.Name] = e.Type
+		}
+		if sub.Root["go.mod"] != "file" {
+			continue
+		}
+		if sub.Root["main.go"] != "file" && sub.Root["cmd"] == "dir" {
+			if cmds, err := c.RepoDir(ctx, token, owner, name, dir+"/cmd", ref); err == nil {
+				for _, e := range cmds {
+					if e.Type == "dir" {
+						sub.CmdDirs = append(sub.CmdDirs, e.Name)
+					}
+				}
+			}
+		}
+		d := DetectFrom(sub)
+		if d == nil || d.Preset != "go-binary" {
+			continue
+		}
+		if d.BuildTarget == "." {
+			d.BuildTarget = "./" + dir
+		} else {
+			d.BuildTarget = "./" + dir + "/" + strings.TrimPrefix(d.BuildTarget, "./")
+		}
+		d.Framework = "Go (" + dir + "/)"
+		for _, fe := range []string{"frontend", "web", "client", "ui"} {
+			if root[fe] != "dir" {
+				continue
+			}
+			if pkg, err := c.RepoFile(ctx, token, owner, name, fe+"/package.json", ref); err == nil && parsePkg(pkg).Scripts["build"] != "" {
+				out := "dist"
+				if pkgHas(pkg, "react-scripts") {
+					out = "build"
+				}
+				d.OutputDir = fe + "/" + out
+				d.Framework = "Go (" + dir + "/) + frontend (" + fe + "/)"
+				d.Notes = append([]string{"Frontend " + fe + "/ di-build dan disertakan sebagai folder public/ di samping aplikasi; arahkan aplikasi ke folder itu."}, d.Notes...)
+				break
+			}
+		}
+		return d
+	}
+	return nil
 }
 
 // RepoFiles is what DetectFrom looks at: the root listing (name -> type),
@@ -252,7 +312,7 @@ func DetectFrom(in RepoFiles) *Detection {
 				d.Notes = append(d.Notes, "Ada beberapa program di cmd/; pilih package Go yang benar.")
 			}
 		}
-		d.Notes = append(d.Notes, "Server harus membaca port dari PORT dan menjawab health check dengan HTTP 200.")
+		d.Notes = append(d.Notes, "Server harus listen di port dari PORT (atau isi variabelnya di Environment dengan 127.0.0.1:${PORT}) dan menjawab health check dengan HTTP 200.")
 		return d
 	}
 

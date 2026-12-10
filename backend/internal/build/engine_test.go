@@ -303,3 +303,45 @@ func TestValidateHelpers(t *testing.T) {
 		t.Fatalf("unexpected default target %q", target)
 	}
 }
+
+func TestGoSourceBuildShipsFrontendAsPublic(t *testing.T) {
+	fr := &fakeRunner{}
+	fr.onBuild = func(workspace string, spec Spec) error {
+		if spec.OutputDir != "frontend/dist" || spec.BuildTarget != "./backend/cmd/server" {
+			return errors.New("unexpected build spec")
+		}
+		if err := os.MkdirAll(filepath.Join(workspace, "out"), 0o750); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Join(workspace, "frontend", "dist", "assets"), 0o750); err != nil {
+			return err
+		}
+		_ = os.WriteFile(filepath.Join(workspace, "frontend", "dist", "index.html"), []byte("<html>ui</html>"), 0o644)
+		_ = os.WriteFile(filepath.Join(workspace, "frontend", "dist", "assets", "a.js"), []byte("js"), 0o644)
+		return os.WriteFile(filepath.Join(workspace, "out", "app"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	}
+	eng, _, _ := newTestEngine(t, fr)
+	proj := &models.Project{
+		ID: "p1", RepoFullName: "acme/leadgen", Branch: "main", Preset: models.PresetGoBinary,
+		BuildTarget: "./backend/cmd/server", OutputDir: "frontend/dist",
+	}
+	res, err := eng.Build(context.Background(), proj, testSHA)
+	if err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+	unpacked := filepath.Join(res.StagingDir, "unpacked")
+	if b, err := os.ReadFile(filepath.Join(unpacked, "public", "index.html")); err != nil || string(b) != "<html>ui</html>" {
+		t.Fatalf("frontend not shipped: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(unpacked, "public", "assets", "a.js")); err != nil {
+		t.Fatal("frontend assets missing")
+	}
+	if _, err := os.Stat(filepath.Join(unpacked, "app")); err != nil {
+		t.Fatal("binary missing")
+	}
+	for _, bad := range []string{"dist", "../x/dist", "/abs/dist"} {
+		if _, err := NormalizeOutputDir(models.PresetGoBinary, bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}

@@ -343,6 +343,7 @@ case "${command}" in
         ;;
       go-binary)
         validate_build_target "${build_target}"
+        [ -z "${output_dir}" ] || validate_relative_dir "${output_dir}"
         ;;
       nextjs-node|laravel|wordpress)
         ;;
@@ -368,7 +369,10 @@ case "${command}" in
     # root can; tests provide fake tools on PATH instead.
     if [ "$(id -u)" -eq 0 ] && [ -x "${TOOLCHAIN_HELPER}" ]; then
       case "${preset}" in
-        go-binary) "${TOOLCHAIN_HELPER}" ensure go >&2 ;;
+        go-binary)
+          "${TOOLCHAIN_HELPER}" ensure go >&2
+          [ -z "${output_dir}" ] || "${TOOLCHAIN_HELPER}" ensure node >&2
+          ;;
         react-static|nextjs-node) "${TOOLCHAIN_HELPER}" ensure node >&2 ;;
         laravel|wordpress)
           "${TOOLCHAIN_HELPER}" ensure php >&2
@@ -782,8 +786,47 @@ LAUNCHER
       find "${WORKSPACE}/${output_dir}" -type f -exec chmod a+r {} +
       find "${WORKSPACE}/${output_dir}" -type d -exec chmod a+rx {} +
     else
-      [ -f "${WORKSPACE}/go.mod" ] || fail "go.mod not found at repository root"
-      run_sandbox "${GO_BIN}" build -trimpath -buildvcs=false -o "${WORKSPACE}/out/app" "${build_target}"
+      # Optional frontend shipped with the binary: output_dir is its build
+      # output (frontend/dist); the folder above it holds package.json.
+      if [ -n "${output_dir}" ]; then
+        fe_dir="$(dirname "${output_dir}")"
+        [ -f "${WORKSPACE}/${fe_dir}/package.json" ] || fail "package.json not found in ${fe_dir} (frontend output ${output_dir})"
+        if [ -f "${WORKSPACE}/${fe_dir}/package-lock.json" ]; then
+          run_sandbox "${NPM_BIN}" ci --prefix "${WORKSPACE}/${fe_dir}" --include=dev --no-audit --no-fund
+        else
+          run_sandbox "${NPM_BIN}" install --prefix "${WORKSPACE}/${fe_dir}" --include=dev --no-audit --no-fund
+        fi
+        run_sandbox "${NPM_BIN}" run build --prefix "${WORKSPACE}/${fe_dir}"
+        [ -f "${WORKSPACE}/${output_dir}/index.html" ] || fail "frontend build output ${output_dir}/index.html not found"
+        if [ "$(id -u)" -eq 0 ] && getent group "${APP_GROUP}" >/dev/null 2>&1; then
+          chgrp -R "${APP_GROUP}" "${WORKSPACE}/${output_dir}"
+        fi
+        find "${WORKSPACE}/${output_dir}" -type f -exec chmod a+r {} +
+        find "${WORKSPACE}/${output_dir}" -type d -exec chmod a+rx {} +
+      fi
+      # The module may live in a subfolder (monorepo, e.g. backend/go.mod):
+      # use the nearest go.mod at or above the package and build from there.
+      go_target="${build_target#./}"
+      [ "${go_target}" != "." ] || go_target=""
+      go_pkg="${WORKSPACE}${go_target:+/${go_target}}"
+      [ -d "${go_pkg}" ] || fail "Go package ${build_target} not found in the repository"
+      go_mod=""
+      go_dir="${go_pkg}"
+      while :; do
+        if [ -f "${go_dir}/go.mod" ]; then
+          go_mod="${go_dir}"
+          break
+        fi
+        [ "${go_dir}" != "${WORKSPACE}" ] || break
+        go_dir="$(dirname "${go_dir}")"
+      done
+      [ -n "${go_mod}" ] || fail "go.mod not found in ${build_target} or its parent folders"
+      case "$(realpath -e "${go_mod}")/" in
+        "$(realpath -e "${WORKSPACE}")"/*) ;;
+        *) fail "Go module is outside the repository" ;;
+      esac
+      go_rel=".${go_pkg#"${go_mod}"}"
+      run_sandbox "${GO_BIN}" build -C "${go_mod}" -trimpath -buildvcs=false -o "${WORKSPACE}/out/app" "${go_rel}"
       [ -f "${WORKSPACE}/out/app" ] || fail "Go build produced no binary"
       [ ! -L "${WORKSPACE}/out/app" ] || fail "Go build output must not be a symlink"
       chmod 0755 "${WORKSPACE}/out/app"

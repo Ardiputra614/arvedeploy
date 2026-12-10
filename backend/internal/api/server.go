@@ -519,8 +519,11 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Branch       string `json:"branch"`
 		Status       string `json:"status"`
 		RepoFullName string `json:"repo_full_name"`
-		OutputDir    string `json:"output_dir"`
-		BuildTarget  string `json:"build_target"`
+		// Pointers: absent keeps the value, "" clears it (e.g. no frontend).
+		OutputDir       *string `json:"output_dir"`
+		BuildTarget     *string `json:"build_target"`
+		Preset          string  `json:"preset"`
+		HealthCheckPath *string `json:"health_check_path"`
 		// InstallationID: nil keeps the current value; 0 re-resolves it.
 		InstallationID *int64 `json:"github_installation_id"`
 	}
@@ -542,21 +545,49 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Branch = req.Branch
 	}
-	if req.OutputDir != "" {
-		outputDir, err := build.NormalizeOutputDir(p.Preset, req.OutputDir)
+	if req.Preset != "" && models.RuntimePreset(req.Preset) != p.Preset {
+		preset := models.RuntimePreset(req.Preset)
+		if !preset.Supported() {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("preset %q is not supported", req.Preset))
+			return
+		}
+		p.Preset = preset
+		// Settings of the old preset do not carry over unless sent again.
+		if req.OutputDir == nil {
+			empty := ""
+			req.OutputDir = &empty
+		}
+		if req.BuildTarget == nil {
+			empty := ""
+			req.BuildTarget = &empty
+		}
+	}
+	if req.OutputDir != nil {
+		outputDir, err := build.NormalizeOutputDir(p.Preset, *req.OutputDir)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		p.OutputDir = outputDir
 	}
-	if req.BuildTarget != "" {
-		buildTarget, err := build.NormalizeBuildTarget(p.Preset, req.BuildTarget)
+	if req.BuildTarget != nil {
+		buildTarget, err := build.NormalizeBuildTarget(p.Preset, *req.BuildTarget)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		p.BuildTarget = buildTarget
+	}
+	if req.HealthCheckPath != nil {
+		hp := strings.TrimSpace(*req.HealthCheckPath)
+		if hp == "" {
+			hp = "/"
+		}
+		if err := validateHealthPath(hp); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p.HealthCheckPath = hp
 	}
 	if req.InstallationID != nil || (req.RepoFullName != "" && s.GitHubApp != nil) {
 		requested := p.GitHubInstallationID

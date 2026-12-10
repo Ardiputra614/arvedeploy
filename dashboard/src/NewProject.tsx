@@ -102,7 +102,7 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
           repo_full_name: repoFullName,
           branch,
           preset,
-          output_dir: preset === 'react-static' ? outputDir : '',
+          output_dir: preset === 'react-static' || preset === 'go-binary' ? outputDir : '',
           build_target: preset === 'go-binary' ? buildTarget : '',
           health_check_path: healthPath,
           github_installation_id: repo?.installation_id || 0,
@@ -223,7 +223,10 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
         {preset === 'react-static' ? (
           <label>Folder output<input placeholder="dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
         ) : preset === 'go-binary' ? (
-          <label>Package Go<input placeholder="." value={buildTarget} onChange={(e) => setBuildTarget(e.target.value)} /></label>
+          <>
+            <label>Package Go<input placeholder="." value={buildTarget} onChange={(e) => setBuildTarget(e.target.value)} /></label>
+            <label>Frontend (opsional)<input placeholder="frontend/dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
+          </>
         ) : null}
         <label>
           Health check
@@ -231,7 +234,12 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
         </label>
       </div>
       {preset === 'go-binary' && (
-        <p className="muted">Server Go harus membaca port dari variabel <code>PORT</code> dan menjawab health check dengan HTTP 200.</p>
+        <p className="muted">
+          Server Go harus listen di port dari variabel <code>PORT</code>. Kalau aplikasi memakai variabel lain, isi di Environment,
+          misalnya <code>APP_ADDR=127.0.0.1:${'{'}PORT{'}'}</code>. Package Go boleh di subfolder (<code>./backend/cmd/server</code>).
+          Frontend: folder hasil build (mis. <code>frontend/dist</code>); <code>npm run build</code> dijalankan di folder di atasnya dan hasilnya
+          disertakan sebagai folder <code>public/</code> di samping aplikasi.
+        </p>
       )}
       {preset === 'nextjs-node' && (
         <p className="muted">Tambahkan <code>output: 'standalone'</code> di <code>next.config.js</code>. Untuk situs yang seluruhnya static, pilih Static dengan folder output <code>out</code> dan <code>output: 'export'</code>.</p>

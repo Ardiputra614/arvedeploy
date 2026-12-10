@@ -77,9 +77,9 @@ tanpa menyentuh host.
 
 Toolchain lain (PHP lewat FrankenPHP + Composer, dan MariaDB) tidak dipasang saat instalasi; `arvedeploy-toolchain` memasangnya otomatis saat build atau database pertama membutuhkannya, atau manual lewat `arvedeploy toolchain install NAME`.
 
-Installer memastikan toolchain source build selalu tersedia. Jika `Go 1.22+`
+Installer memastikan toolchain source build selalu tersedia. Jika `Go 1.27+`
 atau `Node.js 18+` tidak memenuhi syarat, installer mengunduh toolchain resmi
-yang dipin (`Go 1.22.12`, `Node.js 20.18.1`) ke `/opt/arvedeploy-toolchain`,
+yang dipin (`Go 1.27.5`, `Node.js 20.18.1`) ke `/opt/arvedeploy-toolchain`,
 memverifikasi SHA-256, dan memakainya untuk build backend, dashboard, dan
 deployment dari source. Toolchain sistem yang dipakai aplikasi lain tidak
 diubah.

@@ -195,3 +195,38 @@ func TestProjectStopStartRestart(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+func TestUpdateProjectBuildSettings(t *testing.T) {
+	st := store.NewMemoryStore()
+	srv := newTestServer(t, st)
+	ctx := context.Background()
+	_ = st.CreateProject(ctx, &models.Project{ID: "p1", Name: "L", Slug: "l", Preset: models.PresetReactStatic, OutputDir: "dist", Status: "active", HealthCheckPath: "/"})
+	seedGitHubOwner(t, st, models.RoleOwner)
+	cookie, csrf := attachSession(t, srv, "u1")
+	patch := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/p1", strings.NewReader(body))
+		req.AddCookie(cookie)
+		req.Header.Set("X-CSRF-Token", csrf)
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := patch(`{"preset":"go-binary","build_target":"./backend/cmd/server","output_dir":"frontend/dist","health_check_path":"/api/v1/health"}`); rec.Code != 200 {
+		t.Fatalf("patch: %d %s", rec.Code, rec.Body.String())
+	}
+	p, _ := st.GetProject(ctx, "p1")
+	if p.Preset != models.PresetGoBinary || p.BuildTarget != "./backend/cmd/server" || p.OutputDir != "frontend/dist" || p.HealthCheckPath != "/api/v1/health" {
+		t.Fatalf("not saved: %+v", p)
+	}
+	if rec := patch(`{"output_dir":""}`); rec.Code != 200 {
+		t.Fatalf("clear: %d", rec.Code)
+	}
+	if p, _ = st.GetProject(ctx, "p1"); p.OutputDir != "" || p.BuildTarget != "./backend/cmd/server" {
+		t.Fatalf("clear output: %+v", p)
+	}
+	for _, bad := range []string{`{"preset":"docker"}`, `{"output_dir":"../x"}`, `{"health_check_path":"nope"}`} {
+		if rec := patch(bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", bad, rec.Code)
+		}
+	}
+}

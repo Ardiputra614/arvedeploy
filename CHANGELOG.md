@@ -6,6 +6,17 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- **Go monorepo + frontend**: package Go boleh di subfolder (`go build -C`
+  ke folder `go.mod` terdekat); opsional frontend (`output_dir`, mis.
+  `frontend/dist`) di-build dengan npm dan dikirim sebagai `public/`.
+  Deteksi otomatis `backend/` + `frontend/`.
+- `${PORT}` di nilai Environment diganti port release (mis.
+  `APP_ADDR=127.0.0.1:${PORT}`).
+- Pengaturan build project bisa diubah dari halaman project (framework,
+  branch, package Go, frontend, health check) dan "Deteksi ulang".
+- Go toolchain dinaikkan ke **1.27.5** (checksum diverifikasi); Go < 1.27
+  tidak dipakai lagi sehingga `go.mod` dengan `go 1.24`+ bisa di-build.
+- Token instalasi GitHub App format baru (~520 karakter) diterima.
 - **Deteksi framework otomatis** saat import repository
   (`GET /api/v1/github/detect`): membaca `composer.json`, `package.json`,
   `next.config.*`, `go.mod`, dan struktur folder lewat GitHub API, lalu mengisi

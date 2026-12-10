@@ -192,7 +192,13 @@ func processEnv(env []string, releaseDir string, port int) []string {
 		"TMPDIR=/tmp",
 		fmt.Sprintf("PORT=%d", port),
 	}
-	return append(out, env...)
+	// "${PORT}" in a value becomes this release's port, so apps that read a
+	// different variable (e.g. APP_ADDR=127.0.0.1:${PORT}) work unchanged.
+	portStr := strconv.Itoa(port)
+	for _, kv := range env {
+		out = append(out, strings.ReplaceAll(kv, "${PORT}", portStr))
+	}
+	return out
 }
 
 // systemdEnv is the EnvironmentFile content for a transient unit. The runtime

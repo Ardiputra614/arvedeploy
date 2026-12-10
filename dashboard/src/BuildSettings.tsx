@@ -1,0 +1,113 @@
+import { useEffect, useState } from 'react';
+import { apiFetch, Detection, Project } from './api';
+
+interface Props {
+  project: Project;
+  onSaved: () => Promise<void> | void;
+}
+
+/** Edit how an existing project is built; changes apply to the next deploy. */
+export default function BuildSettings({ project, onSaved }: Props) {
+  const [preset, setPreset] = useState(project.preset);
+  const [branch, setBranch] = useState(project.branch);
+  const [outputDir, setOutputDir] = useState(project.output_dir || '');
+  const [buildTarget, setBuildTarget] = useState(project.build_target || '');
+  const [healthPath, setHealthPath] = useState(project.health_check_path || '/');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setPreset(project.preset);
+    setBranch(project.branch);
+    setOutputDir(project.output_dir || '');
+    setBuildTarget(project.build_target || '');
+    setHealthPath(project.health_check_path || '/');
+    setMsg(null);
+  }, [project]);
+
+  const changed = preset !== project.preset || branch !== project.branch || outputDir !== (project.output_dir || '')
+    || buildTarget !== (project.build_target || '') || healthPath !== (project.health_check_path || '/');
+
+  async function detect() {
+    if (!project.repo_full_name) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const q = new URLSearchParams({ repo: project.repo_full_name, branch });
+      if (project.github_installation_id) q.set('installation_id', String(project.github_installation_id));
+      const res = await apiFetch<{ detected: boolean; detection?: Detection }>(`/api/v1/github/detect?${q}`);
+      if (!res.detected || !res.detection) {
+        setMsg({ ok: false, text: 'Framework tidak terdeteksi otomatis.' });
+        return;
+      }
+      const d = res.detection;
+      setPreset(d.preset);
+      setOutputDir(d.output_dir || '');
+      setBuildTarget(d.build_target || '');
+      if (d.health_check_path) setHealthPath(d.health_check_path);
+      setMsg({ ok: true, text: `Terdeteksi: ${d.framework}. ${(d.notes || []).join(' ')} Periksa lalu simpan.` });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await apiFetch(`/api/v1/projects/${project.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          preset,
+          branch,
+          output_dir: preset === 'react-static' || preset === 'go-binary' ? outputDir : '',
+          build_target: preset === 'go-binary' ? buildTarget : '',
+          health_check_path: healthPath,
+        }),
+      });
+      setMsg({ ok: true, text: 'Tersimpan. Berlaku pada deploy berikutnya.' });
+      await onSaved();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="row spread">
+        <h3 style={{ margin: 0 }}>Pengaturan build</h3>
+        {project.repo_full_name && (
+          <button className="nav-btn bordered small" disabled={busy} onClick={() => void detect()}>Deteksi ulang</button>
+        )}
+      </div>
+      <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
+        <label>Framework
+          <select value={preset} onChange={(e) => setPreset(e.target.value as Project['preset'])}>
+            <option value="react-static">Static (React/Vite/HTML)</option>
+            <option value="nextjs-node">Next.js (server)</option>
+            <option value="go-binary">Go server</option>
+            <option value="laravel">Laravel (PHP)</option>
+            <option value="wordpress">WordPress (PHP)</option>
+          </select>
+        </label>
+        <label>Branch produksi<input value={branch} onChange={(e) => setBranch(e.target.value)} /></label>
+        {preset === 'react-static' && (
+          <label>Folder output<input placeholder="dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
+        )}
+        {preset === 'go-binary' && (
+          <>
+            <label>Package Go<input placeholder="." value={buildTarget} onChange={(e) => setBuildTarget(e.target.value)} /></label>
+            <label>Frontend (opsional)<input placeholder="frontend/dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
+          </>
+        )}
+        <label>Health check<input value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></label>
+      </div>
+      {msg && <p className="small" style={{ color: msg.ok ? 'var(--success)' : 'var(--danger)', marginTop: 0 }}>{msg.text}</p>}
+      <button className="primary" disabled={busy || !changed} onClick={() => void save()}>{busy ? 'Menyimpan…' : 'Simpan'}</button>
+    </div>
+  );
+}

@@ -61,6 +61,18 @@ func ValidateCommitSHA(v string) error {
 // NormalizeOutputDir validates a static build output path relative to the
 // repository root. Empty defaults to "dist".
 func NormalizeOutputDir(preset models.RuntimePreset, v string) (string, error) {
+	if preset == models.PresetGoBinary {
+		// Optional: the built frontend (e.g. frontend/dist) shipped with the
+		// Go binary as ./public.
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "", nil
+		}
+		if !validRelativePath(v) || v == "." || !strings.Contains(v, "/") {
+			return "", errors.New("frontend output must be a folder inside the frontend project, like frontend/dist")
+		}
+		return filepath.ToSlash(filepath.Clean(v)), nil
+	}
 	if preset != models.PresetReactStatic {
 		return strings.TrimSpace(v), nil
 	}

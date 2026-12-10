@@ -206,7 +206,7 @@ print_dry_run() {
   if [[ "${SKIP_TOOLCHAIN}" == "true" ]]; then
     echo "  toolchain:         skip download (use existing Go/Node or artifact-only deploy)"
   else
-    echo "  toolchain:         ensure Go ${GO_VERSION_PIN:-1.22.12} and Node.js ${NODE_VERSION_PIN:-20.18.1} (system or pinned download)"
+    echo "  toolchain:         ensure Go ${GO_VERSION_PIN:-1.27.5} and Node.js ${NODE_VERSION_PIN:-20.18.1} (system or pinned download)"
   fi
   exit 0
 }
@@ -611,7 +611,7 @@ fi
 # installer works on minimal Ubuntu hosts without touching the system-wide Go or
 # Node.js that other applications may depend on.
 TOOLCHAIN_DIR="/opt/arvedeploy-toolchain"
-GO_VERSION_PIN="1.22.12"
+GO_VERSION_PIN="1.27.5"
 NODE_VERSION_PIN="20.18.1"
 
 download_checked() {
@@ -630,7 +630,7 @@ go_binary_ok() {
     /usr/local/bin/go /usr/bin/go /bin/go; do
     [[ -x "${candidate}" ]] || continue
     v="$("${candidate}" env GOVERSION 2>/dev/null | sed 's/^go//')"
-    if [[ -n "${v}" ]] && printf '%s\n%s\n' "1.22" "${v}" | sort -V -C; then
+    if [[ -n "${v}" ]] && printf '%s\n%s\n' "1.27" "${v}" | sort -V -C; then
       export PATH="$(dirname "${candidate}"):${PATH}"
       return 0
     fi
@@ -644,11 +644,11 @@ ensure_go() {
   case "${ARCH}" in
     x86_64)
       goarch="amd64"
-      sha="4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43"
+      sha="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
       ;;
     aarch64)
       goarch="arm64"
-      sha="fd017e647ec28525e86ae8203236e0653242722a7436929b1f775744e26278e7"
+      sha="6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
       ;;
   esac
   log "Installing Go ${GO_VERSION_PIN} into ${TOOLCHAIN_DIR} (downloaded, checksum verified)"
@@ -657,7 +657,7 @@ ensure_go() {
   archive="$(mktemp /tmp/go-toolchain.XXXXXX.tar.gz)"
   if ! download_checked "https://dl.google.com/go/go${GO_VERSION_PIN}.linux-${goarch}.tar.gz" "${archive}" "${sha}"; then
     rm -f "${archive}"
-    log "Error: could not download or verify Go ${GO_VERSION_PIN}. Install Go 1.22+ manually and retry."
+    log "Error: could not download or verify Go ${GO_VERSION_PIN}. Install Go 1.27+ manually and retry."
     exit 1
   fi
   rm -rf "${TOOLCHAIN_DIR}/go"

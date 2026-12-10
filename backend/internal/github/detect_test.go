@@ -91,3 +91,28 @@ func TestDetectRepoReadsGitHub(t *testing.T) {
 		t.Fatal("invalid repo accepted")
 	}
 }
+
+func TestDetectRepoMonorepo(t *testing.T) {
+	file := func(s string) map[string]string {
+		return map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(s))}
+	}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/repos/acme/leadgen/contents/") {
+		case "":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"backend", "dir"}, {"frontend", "dir"}, {"Makefile", "file"}})
+		case "backend":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"go.mod", "file"}, {"cmd", "dir"}, {"internal", "dir"}})
+		case "backend/cmd":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"server", "dir"}})
+		case "frontend/package.json":
+			_ = json.NewEncoder(w).Encode(file(`{"scripts":{"build":"node scripts/build.mjs"}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	d, err := New(gh.URL).DetectRepo(context.Background(), "", "acme", "leadgen", "")
+	if err != nil || d.Preset != "go-binary" || d.BuildTarget != "./backend/cmd/server" || d.OutputDir != "frontend/dist" {
+		t.Fatalf("got %+v %v", d, err)
+	}
+}

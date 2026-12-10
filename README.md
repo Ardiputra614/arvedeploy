@@ -170,7 +170,7 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 Ringkas per jenis:
 
 - **React/Vite**: `npm ci` / `npm install` lalu `npm run build`; output `dist` wajib berisi `index.html`.
-- **Go**: `go build -trimpath` pada `build_target` (default `.`).
+- **Go**: `go build -trimpath` pada package Go (default `.`), Go 1.27. Module boleh di subfolder (monorepo, mis. `./backend/cmd/server`). Opsional **Frontend** (mis. `frontend/dist`): `npm run build` di `frontend/` lalu hasilnya ikut sebagai folder `public/` di samping aplikasi. Aplikasi yang tidak membaca `PORT` bisa diberi `NAMA_VAR=127.0.0.1:${PORT}` di Environment.
 - **Next.js**: `next build` dengan `output: 'standalone'`; server dijalankan di `127.0.0.1`.
 - **Laravel**: `composer install --no-dev`, build Vite bila ada `package.json`, `php artisan migrate --force` sebelum traffic dipindah; scheduler (satu per project) dan queue worker berjalan otomatis; `storage/`, SQLite, dan `APP_KEY` disimpan permanen di luar release.
 - **WordPress**: `wp-config.php` dibuat dari Environment; upload media permanen di luar release; instal/update plugin dari wp-admin dimatikan (lewat Git); WP-Cron dijalankan tiap menit.

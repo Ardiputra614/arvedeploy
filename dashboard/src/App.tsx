@@ -18,6 +18,7 @@ import {
   presetLabel,
 } from './api';
 import FileManager from './FileManager';
+import BuildSettings from './BuildSettings';
 import LoginPage from './LoginPage';
 import NewProject from './NewProject';
 import GitHubSettings, { startAppInstall } from './GitHubSettings';
@@ -522,16 +523,7 @@ export default function App() {
                     <p className="small" style={{ color: 'var(--danger)', marginBottom: 0 }}>Deploy terakhir gagal: {deployments[0].error_message}</p>
                   )}
                 </div>
-                <div className="card">
-                  <h3>Detail</h3>
-                  <dl className="facts">
-                    <dt>Framework</dt><dd>{presetLabel(selectedProject.preset)}</dd>
-                    <dt>Branch</dt><dd><code>{selectedProject.branch}</code></dd>
-                    <dt>Health check</dt><dd><code>{selectedProject.health_check_path || '/'}</code></dd>
-                    <dt>Domain</dt><dd>{domains.length ? domains.map((d) => d.hostname).join(', ') : <span className="faint">belum ada</span>}</dd>
-                    <dt>Slug</dt><dd><code>{selectedProject.slug}</code></dd>
-                  </dl>
-                </div>
+                <BuildSettings project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
               </div>
             )}
 

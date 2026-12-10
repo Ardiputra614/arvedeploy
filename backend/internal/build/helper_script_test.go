@@ -82,6 +82,11 @@ esac
 if [ -n "${GIT_CONFIG_VALUE_0:-}" ]; then printf '%s' "$GIT_CONFIG_VALUE_0" > "`+f.capture+`"; fi
 `)
 	writeFake(t, f.npm, `#!/bin/sh
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--prefix" ]; then cd "$a" || exit 9; fi
+  prev="$a"
+done
 echo "npm $*" >> .npm-calls
 mkdir -p dist/assets
 printf '<html>built</html>' > dist/index.html
@@ -95,6 +100,7 @@ if [ -f next.config.js ] && [ "$1" = "run" ]; then
 fi
 `)
 	writeFake(t, f.goBin, `#!/bin/sh
+printf 'go %s\n' "$*" >> "$(dirname "$0")/go-args"
 out=""
 prev=""
 for arg in "$@"; do
@@ -220,6 +226,9 @@ func TestBuildHelperRunsGoBuildAndCleansUp(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.workspace, "go.mod"), []byte("module example.com/app\n"), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(f.workspace, "cmd", "app"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := f.run(t, nil, "run", f.workspace, "go-binary", "", "./cmd/app"); err != nil {
 		t.Fatalf("build failed: %v: %s", err, out)
 	}
@@ -332,5 +341,55 @@ printf '%s\n' "$*" >> "`+capture+`"
 		if !strings.Contains(got, want) {
 			t.Errorf("systemd-run args missing %q:\n%s", want, got)
 		}
+	}
+}
+
+// A monorepo keeps the Go module in a subfolder (backend/go.mod); the helper
+// builds from that module with "go build -C".
+func TestBuildHelperBuildsGoModuleInSubfolder(t *testing.T) {
+	f := newFakeBuildTools(t)
+	if err := os.MkdirAll(filepath.Join(f.workspace, "backend", "cmd", "server"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "backend", "go.mod"), []byte("module example.com/leadgen\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.run(t, nil, "run", f.workspace, "go-binary", "", "./backend/cmd/server"); err != nil {
+		t.Fatalf("build failed: %v: %s", err, out)
+	}
+	capture, _ := os.ReadFile(filepath.Join(filepath.Dir(f.goBin), "go-args"))
+	if !strings.Contains(string(capture), "build -C "+filepath.Join(f.workspace, "backend")+" ") || !strings.Contains(string(capture), " ./cmd/server") {
+		t.Fatalf("unexpected go invocation: %s", capture)
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, "out", "app")); err != nil {
+		t.Fatal("binary missing")
+	}
+	if out, err := f.run(t, nil, "run", f.workspace, "go-binary", "", "./frontend"); err == nil || !strings.Contains(out, "not found") {
+		t.Fatalf("missing package accepted: %v %s", err, out)
+	}
+}
+
+// A Go project can ship its frontend: output_dir (frontend/dist) is built
+// with npm in frontend/ before the Go build.
+func TestBuildHelperBuildsGoWithFrontend(t *testing.T) {
+	f := newFakeBuildTools(t)
+	for _, d := range []string{"backend/cmd/server", "frontend"} {
+		if err := os.MkdirAll(filepath.Join(f.workspace, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(f.workspace, "backend", "go.mod"), []byte("module x\n"), 0o640)
+	_ = os.WriteFile(filepath.Join(f.workspace, "frontend", "package.json"), []byte(`{"scripts":{"build":"x"}}`), 0o640)
+	if out, err := f.run(t, nil, "run", f.workspace, "go-binary", "frontend/dist", "./backend/cmd/server"); err != nil {
+		t.Fatalf("build failed: %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, "frontend", "dist", "index.html")); err != nil {
+		t.Fatal("frontend not built in frontend/")
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, "dist")); err == nil {
+		t.Fatal("frontend built at the repository root")
+	}
+	if out, err := f.run(t, nil, "run", f.workspace, "go-binary", "web/dist", "./backend/cmd/server"); err == nil || !strings.Contains(out, "package.json not found") {
+		t.Fatalf("missing frontend accepted: %v %s", err, out)
 	}
 }
