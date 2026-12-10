@@ -1762,7 +1762,7 @@ func writeGitHubCredentialError(w http.ResponseWriter, err error) {
 }
 
 func validGitHubToken(token string) bool {
-	if len(token) < 20 || len(token) > 255 {
+	if len(token) < 20 || len(token) > 4096 {
 		return false
 	}
 	for _, r := range token {
