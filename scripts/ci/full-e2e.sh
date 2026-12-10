@@ -52,9 +52,16 @@ fail() {
 log "install ARVEDEPLOY"
 bash "${REPO_ROOT}/scripts/install.sh" --non-interactive --yes --skip-docker \
   --domain panel.e2e.test --access both --ssl off \
-  --admin-email "${ADMIN_EMAIL}" --admin-password "${ADMIN_PASSWORD}"
+  --admin-email "${ADMIN_EMAIL}" --admin-password "${ADMIN_PASSWORD}" | tee "${WORK}/install.out"
 
 ENV_FILE=/etc/arvedeploy/arvedeploy.env
+log "install summary shows the login; the password is not left on disk"
+grep -qE '^Panel    : http://[^ ]+:[0-9]+/[a-z0-9]{8}$' "${WORK}/install.out" || fail "summary has no panel address"
+grep -q '^Domain   : http://panel.e2e.test:[0-9]*/' "${WORK}/install.out" || fail "summary has no domain address"
+grep -qx "Email    : ${ADMIN_EMAIL}" "${WORK}/install.out" || fail "summary has no owner email"
+grep -q "^Password : ${ADMIN_PASSWORD}" "${WORK}/install.out" || fail "summary has no password"
+! grep -q '^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=' "${ENV_FILE}" || fail "bootstrap password left in ${ENV_FILE}"
+! grep -q "${ADMIN_PASSWORD}" /var/log/arvedeploy-install.log || fail "password written to the installer log"
 cat >> "${ENV_FILE}" <<EOF
 ARVEDEPLOY_APPS_DOMAIN=${APPS_DOMAIN}
 ARVEDEPLOY_DRAIN_TIMEOUT=5s
@@ -409,6 +416,16 @@ NEW_ENTRY="$(sed -n 's/^PANEL_ENTRY=//p' /etc/arvedeploy/panel.env)"
 
 log "nginx config is valid"
 nginx -t
+
+log "owner password reset from the terminal (signs out every session)"
+login_code() { curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${ADMIN_EMAIL}\",\"password\":\"$1\"}" "${API}/api/v1/auth/login"; }
+reset_out="$(arvedeploy-panel password </dev/null)"
+NEW_PASSWORD="$(sed -n 's/^Password : //p' <<<"${reset_out}")"
+[[ "${#NEW_PASSWORD}" -ge 12 ]] || fail "password reset printed no password: ${reset_out}"
+[[ "$(api GET /api/v1/me | tail -1)" == 401 ]] || fail "existing sessions must end after a password reset"
+[[ "$(login_code "${NEW_PASSWORD}")" == 200 ]] || fail "new password does not log in"
+[[ "$(login_code "${ADMIN_PASSWORD}")" == 401 ]] || fail "old password still logs in"
 
 echo
 echo "PASS: full end-to-end"

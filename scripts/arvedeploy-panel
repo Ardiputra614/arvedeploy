@@ -10,6 +10,9 @@
 #   arvedeploy-panel disable           classic mode: panel on port 80 at the
 #                                      server's IP and domain
 #   arvedeploy-panel apply             re-render nginx from the saved settings
+#   arvedeploy-panel password [EMAIL]  set a new password for the owner (or
+#                                      EMAIL); Enter generates one. Signs the
+#                                      account out everywhere.
 #
 # In port mode the panel answers 404 to everything until the browser has
 # opened http://SERVER:PORT/ENTRY once; that sets an HttpOnly cookie for 30
@@ -26,6 +29,8 @@ MAP="${NGINX_DIR}/conf.d/arvedeploy-panel.conf"
 CATCHALL="${NGINX_DIR}/sites-available/arvedeploy-default.conf"
 CATCHALL_LINK="${NGINX_DIR}/sites-enabled/arvedeploy-default.conf"
 NO_RELOAD="${ARVEDEPLOY_PANEL_NO_RELOAD:-}"
+ENV_FILE="${ARVEDEPLOY_ENV_FILE:-/etc/arvedeploy/arvedeploy.env}"
+API_BIN="${ARVEDEPLOY_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
 
 fail() {
   echo "arvedeploy-panel: $*" >&2
@@ -192,16 +197,87 @@ open_firewall() {
   fi
 }
 
+psql_db() { # SQL on stdin; extra args are psql options (-v name=value)
+  runuser -u postgres -- psql -X -q -A -t -v ON_ERROR_STOP=1 -d arvedeploy "$@"
+}
+
+owner_email() {
+  psql_db 2>/dev/null <<'SQL' | head -n1 || true
+SELECT u.email FROM users u
+JOIN memberships m ON m.user_id = u.id
+JOIN roles r ON r.id = m.role_id
+WHERE r.name = 'owner' AND m.scope_type = 'global'
+ORDER BY u.created_at LIMIT 1;
+SQL
+}
+
+panel_domain() {
+  [[ -r "${ENV_FILE}" ]] || return 0
+  sed -n "s/^ARVEDEPLOY_CANONICAL_DOMAIN=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "${ENV_FILE}" | head -n1
+}
+
 info() {
   load
+  local ip domain email
+  ip="$(public_ip)"
+  domain="$(panel_domain)"
+  email="$(owner_email)"
   if [[ "${MODE}" == port ]]; then
-    echo "Panel:  http://$(public_ip):${PORT}/${ENTRY}"
-    echo "Open that address once per browser; without it the panel answers 404."
-    echo "Cloud firewall / security group: allow TCP ${PORT}."
+    echo "Panel    : http://${ip}:${PORT}/${ENTRY}"
+    [[ -z "${domain}" ]] || echo "Domain   : http://${domain}:${PORT}/${ENTRY}"
   else
-    echo "Panel:  http://$(public_ip)/ (port 80, classic mode)"
-    echo "Run 'sudo arvedeploy-panel enable' for a private port and entry path."
+    echo "Panel    : http://${ip}/"
+    [[ -z "${domain}" ]] || echo "Domain   : http://${domain}/"
   fi
+  echo "Email    : ${email:-(belum ada akun owner)}"
+  if [[ "${MODE}" == port ]]; then
+    echo "Catatan  : buka alamat lengkap di atas sekali per browser; tanpa kode di akhir, panel menjawab 404."
+    echo "           Izinkan TCP ${PORT} di firewall cloud/security group."
+  fi
+}
+
+set_password() {
+  local email="${1:-}" pw pw2 hash generated=false
+  [[ -x "${API_BIN}" ]] || fail "${API_BIN} not found; re-run install.sh"
+  [[ -n "${email}" ]] || email="$(owner_email)"
+  [[ -n "${email}" ]] || fail "no owner account found"
+  # -r /dev/tty can be true without a controlling terminal; try to open it.
+  if ( exec </dev/tty ) 2>/dev/null; then
+    read -r -s -p "Password baru untuk ${email} (min 12 karakter, Enter = buat otomatis): " pw < /dev/tty || true
+    echo > /dev/tty
+    if [[ -n "${pw}" ]]; then
+      read -r -s -p "Ulangi password: " pw2 < /dev/tty || true
+      echo > /dev/tty
+      [[ "${pw}" == "${pw2}" ]] || fail "passwords do not match"
+    fi
+  else
+    pw=""
+  fi
+  if [[ -z "${pw}" ]]; then
+    pw="$(random_chars 16 'A-Za-z0-9')"
+    generated=true
+  fi
+  (( ${#pw} >= 12 )) || fail "password must be at least 12 characters"
+  hash="$(printf '%s\n' "${pw}" | "${API_BIN}" hash-password)" || fail "could not hash the password"
+  local updated
+  updated="$(psql_db -v "email=${email}" -v "hash=${hash}" <<'SQL'
+WITH u AS (
+  UPDATE users SET password_hash = :'hash', status = 'active'
+  WHERE lower(email) = lower(:'email') RETURNING id
+), s AS (
+  DELETE FROM sessions WHERE user_id IN (SELECT id FROM u) RETURNING 1
+)
+SELECT count(*) FROM u;
+SQL
+)" || fail "could not update the password"
+  [[ "${updated}" == 1 ]] || fail "no account with email ${email}"
+  echo "Email    : ${email}"
+  if [[ "${generated}" == true ]]; then
+    echo "Password : ${pw}"
+  else
+    echo "Password : (yang baru saja kamu ketik)"
+  fi
+  echo "Semua sesi login akun ini sudah dikeluarkan."
 }
 
 cmd="${1:-info}"
@@ -241,6 +317,10 @@ case "${cmd}" in
     render
     info
     ;;
+  password)
+    [[ "$#" -le 2 ]] || fail "usage: password [EMAIL]"
+    set_password "${2:-}"
+    ;;
   apply)
     load
     [[ -n "${MODE}" ]] || fail "no saved panel settings"
@@ -251,7 +331,7 @@ case "${cmd}" in
     [[ "${MODE}" != port ]] || open_firewall
     ;;
   *)
-    sed -n '3,16p' "$0" >&2
+    sed -n '3,19p' "$0" >&2
     exit 1
     ;;
 esac

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/arvedeploy/arvedeploy/internal/toolchain"
 	"log/slog"
 	"net/http"
@@ -26,6 +27,13 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "hash-password" {
+		if err := hashPasswordCommand(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "hash-password:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg, err := config.LoadFromEnv()
 	if err != nil {

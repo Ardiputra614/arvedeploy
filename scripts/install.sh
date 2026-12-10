@@ -479,8 +479,25 @@ if [[ ! -f /etc/arvedeploy/arvedeploy.env ]]; then
     echo "Error: --admin-email is required on first install" >&2
     exit 1
   fi
+  # -r /dev/tty can be true without a controlling terminal; try to open it.
+  if [[ -z "${ADMIN_PASSWORD}" && "${NON_INTERACTIVE}" != "true" ]] && ( exec </dev/tty ) 2>/dev/null; then
+    while true; do
+      read -r -s -p "Dashboard owner password (min 12 characters, Enter = generate): " ADMIN_PASSWORD < /dev/tty || ADMIN_PASSWORD=""
+      echo > /dev/tty
+      [[ -n "${ADMIN_PASSWORD}" ]] || break
+      if [[ ${#ADMIN_PASSWORD} -lt 12 ]] || ! safe_env_value "${ADMIN_PASSWORD}"; then
+        echo "Password must be at least 12 characters, without single quotes or newlines." > /dev/tty
+        continue
+      fi
+      read -r -s -p "Repeat the password: " ADMIN_PASSWORD2 < /dev/tty || ADMIN_PASSWORD2=""
+      echo > /dev/tty
+      [[ "${ADMIN_PASSWORD}" == "${ADMIN_PASSWORD2}" ]] && break
+      echo "Passwords do not match." > /dev/tty
+    done
+    unset ADMIN_PASSWORD2
+  fi
   if [[ -z "${ADMIN_PASSWORD}" ]]; then
-    ADMIN_PASSWORD="$(openssl rand -hex 24)"
+    ADMIN_PASSWORD="$(openssl rand -hex 12)"
     GENERATED_ADMIN_PASSWORD=true
   fi
 
@@ -535,11 +552,7 @@ EOF
   chmod 0640 /etc/arvedeploy/arvedeploy.env
 
   notice ""
-  notice "First owner account: ${ADMIN_EMAIL}"
-  if [[ "${GENERATED_ADMIN_PASSWORD}" == "true" ]]; then
-    notice "Generated password (shown once, not written to the installer log): ${ADMIN_PASSWORD}"
-  fi
-  notice "Store these credentials now; change the password after first login."
+  notice "First owner account: ${ADMIN_EMAIL} (the password is shown at the end of the install)"
   notice ""
 else
   if ! grep -q '^ARVEDEPLOY_BOOTSTRAP_ADMIN_EMAIL=' /etc/arvedeploy/arvedeploy.env; then
@@ -835,6 +848,40 @@ systemctl is-active --quiet arvedeploy-worker
 systemctl is-active --quiet nginx
 
 log "ARVEDEPLOY installation complete. Access mode: ${ACCESS_MODE}. Logs: /var/log/arvedeploy/"
+
+# The API creates the first owner from the bootstrap variables when it
+# starts. Once that account exists the plaintext password is not needed in
+# the env file any more: show it in the summary below, then remove it.
+SUMMARY_PASSWORD=""
+SUMMARY_NOTE=""
+if [[ "${FRESH_INSTALL}" == true ]]; then
+  SUMMARY_PASSWORD="${ADMIN_PASSWORD}"
+elif grep -q '^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=' /etc/arvedeploy/arvedeploy.env; then
+  SUMMARY_PASSWORD="$(sed -n "s/^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD='\{0,1\}\([^']*\)'\{0,1\}\$/\1/p" /etc/arvedeploy/arvedeploy.env | head -n1)"
+  SUMMARY_NOTE="(password from the first install; if you changed it, use yours)"
+fi
+owner_exists=false
+for _ in $(seq 1 30); do
+  n="$(runuser -u postgres -- psql -X -q -A -t -d arvedeploy -c 'SELECT count(*) FROM users' 2>/dev/null || echo 0)"
+  if [[ "${n}" =~ ^[1-9][0-9]*$ ]]; then owner_exists=true; break; fi
+  sleep 1
+done
+if [[ "${owner_exists}" == true ]] && grep -q '^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=' /etc/arvedeploy/arvedeploy.env; then
+  sed -i '/^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=/d' /etc/arvedeploy/arvedeploy.env
+fi
+
 echo
+echo "=================================================================="
+echo " ARVEDEPLOY is ready"
+echo "=================================================================="
 /usr/local/sbin/arvedeploy-panel info || true
-echo "Show this again: sudo arvedeploy-panel info"
+if [[ -n "${SUMMARY_PASSWORD}" ]]; then
+  echo "Password : ${SUMMARY_PASSWORD} ${SUMMARY_NOTE}"
+  echo "           Store it now: it is not saved on this server any more."
+else
+  echo "Password : unchanged (forgot it? sudo arvedeploy-panel password)"
+fi
+echo "------------------------------------------------------------------"
+echo "Show the address again : sudo arvedeploy-panel info"
+echo "Reset the password     : sudo arvedeploy-panel password"
+echo "=================================================================="
