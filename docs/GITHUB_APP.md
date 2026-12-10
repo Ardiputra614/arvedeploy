@@ -6,13 +6,24 @@ Panduan ini menghubungkan ARVEDEPLOY dengan GitHub supaya:
 - daftar repository diambil lewat **GitHub App**, tanpa Personal Access Token;
 - setiap **push ke branch project memicu deploy otomatis**, dan versi lama tetap melayani traffic sampai versi baru lolos health check.
 
-## Cara cepat
+## Cara cepat: tombol "Hubungkan GitHub" (disarankan)
+
+Seperti Dokploy/Coolify, GitHub App dibuat dengan satu klik dari panel:
+
+1. Login panel sebagai owner, buka **Settings → Hubungkan GitHub**. Centang **Buat di organisasi GitHub** bila app untuk organisasi.
+2. GitHub membuka form app yang sudah terisi (Callback URL, Webhook URL, izin *Contents/Metadata: Read*, event *Push*). Klik **Create GitHub App**.
+3. GitHub mengembalikan Anda ke panel. Server menyimpan App ID, slug, private key, Client ID/secret, dan webhook secret di `/etc/arvedeploy/` (lewat helper root `arvedeploy-github`), lalu API dan worker di-restart otomatis (beberapa detik).
+4. Panel langsung membuka halaman instalasi: pilih repository yang boleh di-deploy.
+
+Akun GitHub yang membuat app otomatis diizinkan **Masuk dengan GitHub**. Alamat yang dipakai GitHub adalah alamat panel saat tombol diklik (misalnya `http://IP:PORT`) atau `ARVEDEPLOY_PUBLIC_URL` bila diisi; jika port atau domain panel berubah, perbarui URL di pengaturan app di GitHub. Untuk mengganti app: `arvedeploy disconnect github`, lalu klik tombolnya lagi.
+
+## Cara manual lewat terminal
 
 ```bash
 arvedeploy connect github
 ```
 
-Wizard menampilkan semua isian untuk membuat GitHub App (dengan URL panel Anda yang sudah terisi), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Kunci disimpan di `/etc/arvedeploy/github-app.pem` (0640), pengaturan ditulis ke file env, layanan di-restart, dan status login GitHub dicek. Setelah itu langsung ke [bagian 3](#3-hubungkan-akun-atau-organisasi).
+Wizard menampilkan semua isian untuk membuat GitHub App (dengan URL panel Anda yang sudah terisi), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Kunci disimpan di `/etc/arvedeploy/github-app.pem` (0640), pengaturan ditulis ke file env, layanan di-restart, dan status login GitHub dicek. Setelah itu langsung ke [bagian 3](#3-hubungkan-akun-atau-organisasi). Login dengan kode perangkat (`github.com/login/device`) hanya tersedia bila **Enable Device Flow** dicentang di pengaturan app.
 
 Bagian 1–2 di bawah menjelaskan hal yang sama secara manual. Contoh memakai panel `https://panel.example.com`; ganti dengan alamat panel Anda (`arvedeploy info`). Panel HTTP (misalnya `http://IP:PORT`) juga bisa memakai login redirect biasa; isi Callback URL dengan alamat itu, misalnya `http://IP:PORT/api/v1/auth/github/callback`.
 

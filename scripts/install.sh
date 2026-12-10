@@ -376,14 +376,16 @@ install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-runtime" /usr/local/sbin/arvede
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-build" /usr/local/sbin/arvedeploy-build
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-toolchain" /usr/local/sbin/arvedeploy-toolchain
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-db" /usr/local/sbin/arvedeploy-db
+install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-github" /usr/local/sbin/arvedeploy-github
 CERTBOT_WRAPPER="/usr/local/sbin/arvedeploy-certbot"
 RUNTIME_HELPER="/usr/local/sbin/arvedeploy-runtime"
 BUILD_HELPER="/usr/local/sbin/arvedeploy-build"
 TOOLCHAIN_HELPER="/usr/local/sbin/arvedeploy-toolchain"
 DB_HELPER="/usr/local/sbin/arvedeploy-db"
+GITHUB_HELPER="/usr/local/sbin/arvedeploy-github"
 if [[ -n "${NGINX_BIN}" && -n "${SYSTEMCTL_BIN}" ]]; then
   cat > /etc/sudoers.d/arvedeploy-nginx <<EOF
-arvedeploy ALL=(root) NOPASSWD: ${NGINX_BIN} -t, ${SYSTEMCTL_BIN} reload nginx, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *
+arvedeploy ALL=(root) NOPASSWD: ${NGINX_BIN} -t, ${SYSTEMCTL_BIN} reload nginx, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${GITHUB_HELPER} apply
 EOF
   chmod 0440 /etc/sudoers.d/arvedeploy-nginx
   if command -v visudo >/dev/null 2>&1; then

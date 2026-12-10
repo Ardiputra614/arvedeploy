@@ -51,6 +51,9 @@ type Server struct {
 	// GitHubLogin is nil unless ARVEDEPLOY_GITHUB_CLIENT_ID is configured.
 	GitHubLogin *github.Login
 	DeviceLimit *RateLimiter
+	// ApplyGitHubApp stores a GitHub App created from the dashboard and
+	// restarts the services; nil uses the root helper arvedeploy-github.
+	ApplyGitHubApp func(ctx context.Context, input []byte) error
 }
 
 // TrafficSwitcher applies the runtime-side traffic change for a release. It is
@@ -212,6 +215,8 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/v1/github/app", s.requireAuth(s.handleGitHubAppStatus))
 	mux.HandleFunc("POST /api/v1/github/app/install", s.requireAuth(s.handleGitHubAppInstall))
 	mux.HandleFunc("GET /api/v1/github/app/setup", s.requireAuth(s.handleGitHubAppSetup))
+	mux.HandleFunc("POST /api/v1/github/app/manifest", s.requireAuth(s.handleGitHubManifestStart))
+	mux.HandleFunc("GET /api/v1/github/app/manifest/callback", s.requireAuth(s.handleGitHubManifestCallback))
 	mux.HandleFunc("POST /api/v1/github/app/sync", s.requireAuth(s.handleGitHubAppSync))
 	mux.HandleFunc("DELETE /api/v1/github/app/installations/{installation_id}", s.requireAuth(s.handleGitHubAppUnlink))
 
@@ -1330,7 +1335,8 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sig := r.Header.Get("X-Hub-Signature-256")
-	if !crypto.VerifyGitHubSignature(s.Cfg.WebhookSecret, rawBody, sig) {
+	if !crypto.VerifyGitHubSignature(s.Cfg.WebhookSecret, rawBody, sig) &&
+		(s.Cfg.GitHubAppWebhookSecret == "" || !crypto.VerifyGitHubSignature(s.Cfg.GitHubAppWebhookSecret, rawBody, sig)) {
 		writeError(w, http.StatusUnauthorized, "invalid webhook signature")
 		return
 	}

@@ -47,7 +47,8 @@ rm -f /usr/local/sbin/arvedeploy-build \
       /usr/local/sbin/arvedeploy-runtime \
       /usr/local/sbin/arvedeploy-certbot \
       /usr/local/sbin/arvedeploy-toolchain \
-      /usr/local/sbin/arvedeploy-db
+      /usr/local/sbin/arvedeploy-db \
+      /usr/local/sbin/arvedeploy-github
 rm -f /etc/sudoers.d/arvedeploy-nginx
 # Panel port mode (arvedeploy-panel): its conf.d map and port-80 catch-all.
 rm -f /etc/nginx/conf.d/arvedeploy-panel.conf /etc/nginx/sites-enabled/arvedeploy-default.conf \

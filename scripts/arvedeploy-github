@@ -1,0 +1,136 @@
+#!/bin/sh
+# arvedeploy-github: store a GitHub App created from the dashboard.
+#
+# Usage:
+#   arvedeploy-github apply    read KEY=VALUE lines on stdin (APP_ID, APP_SLUG,
+#                              CLIENT_ID, CLIENT_SECRET, APP_WEBHOOK_SECRET,
+#                              PUBLIC_URL, PEM_B64, optional ALLOW_LOGIN),
+#                              write them to the env file and the private key
+#                              file, then restart the API and worker.
+#
+# Runs as root through sudo from the API. It refuses to replace an app that is
+# already configured: remove it first with "arvedeploy disconnect github".
+set -eu
+
+ENV_FILE="${ARVEDEPLOY_ENV_FILE:-/etc/arvedeploy/arvedeploy.env}"
+ETC_DIR="$(dirname "${ENV_FILE}")"
+KEY_FILE="${ETC_DIR}/github-app.pem"
+
+fail() {
+  echo "arvedeploy-github: $*" >&2
+  exit 1
+}
+
+# match VALUE REGEX: whole-value extended regex match.
+match() {
+  printf '%s' "$1" | grep -Eq "^($2)\$"
+}
+
+env_get() {
+  sed -n "s/^$1=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "${ENV_FILE}" | tail -n1
+}
+
+apply() {
+  [ -f "${ENV_FILE}" ] || fail "${ENV_FILE} not found"
+  if [ -n "$(env_get ARVEDEPLOY_GITHUB_APP_ID)" ]; then
+    fail "a GitHub App is already configured; run 'arvedeploy disconnect github' first"
+  fi
+  APP_ID="" APP_SLUG="" CLIENT_ID="" CLIENT_SECRET="" APP_WEBHOOK_SECRET="" PUBLIC_URL="" PEM_B64="" ALLOW_LOGIN=""
+  while IFS= read -r line || [ -n "${line}" ]; do
+    key="${line%%=*}"
+    value="${line#*=}"
+    case "${key}" in
+      APP_ID) APP_ID="${value}" ;;
+      APP_SLUG) APP_SLUG="${value}" ;;
+      CLIENT_ID) CLIENT_ID="${value}" ;;
+      CLIENT_SECRET) CLIENT_SECRET="${value}" ;;
+      APP_WEBHOOK_SECRET) APP_WEBHOOK_SECRET="${value}" ;;
+      PUBLIC_URL) PUBLIC_URL="${value}" ;;
+      PEM_B64) PEM_B64="${value}" ;;
+      ALLOW_LOGIN) ALLOW_LOGIN="${value}" ;;
+      '') ;;
+      *) fail "unknown input ${key}" ;;
+    esac
+  done
+  match "${APP_ID}" '[0-9]{1,12}' || fail "invalid APP_ID"
+  match "${APP_SLUG}" '[a-z0-9][a-z0-9-]{0,99}' || fail "invalid APP_SLUG"
+  match "${CLIENT_ID}" '[A-Za-z0-9._-]{8,255}' || fail "invalid CLIENT_ID"
+  match "${CLIENT_SECRET}" '[A-Za-z0-9._-]{8,255}' || fail "invalid CLIENT_SECRET"
+  match "${APP_WEBHOOK_SECRET}" '[A-Za-z0-9._-]{8,255}' || fail "invalid APP_WEBHOOK_SECRET"
+  match "${PUBLIC_URL}" 'https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?' || fail "invalid PUBLIC_URL"
+  [ -z "${ALLOW_LOGIN}" ] || match "${ALLOW_LOGIN}" '[A-Za-z0-9][A-Za-z0-9-]{0,38}' || fail "invalid ALLOW_LOGIN"
+  # Length and alphabet only: a regex repeat this large is costly in grep.
+  [ "${#PEM_B64}" -ge 100 ] && [ "${#PEM_B64}" -le 20000 ] \
+    && [ -z "$(printf '%s' "${PEM_B64}" | tr -d 'A-Za-z0-9+/=')" ] || fail "invalid PEM_B64"
+
+  # Escape ProtectSystem=strict of the calling service: /etc is read-only
+  # there. Re-run in a transient unit, passing the validated input along.
+  if [ "$(id -u)" -eq 0 ] && [ -z "${ARVEDEPLOY_GITHUB_UNIT:-}" ] \
+    && [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+    {
+      echo "APP_ID=${APP_ID}"
+      echo "APP_SLUG=${APP_SLUG}"
+      echo "CLIENT_ID=${CLIENT_ID}"
+      echo "CLIENT_SECRET=${CLIENT_SECRET}"
+      echo "APP_WEBHOOK_SECRET=${APP_WEBHOOK_SECRET}"
+      echo "PUBLIC_URL=${PUBLIC_URL}"
+      [ -z "${ALLOW_LOGIN}" ] || echo "ALLOW_LOGIN=${ALLOW_LOGIN}"
+      echo "PEM_B64=${PEM_B64}"
+    } | systemd-run --quiet --wait --pipe --collect --service-type=oneshot \
+      --unit="arvedeploy-github-apply-$$" \
+      --setenv=ARVEDEPLOY_GITHUB_UNIT=1 \
+      -- "$(readlink -f "$0")" apply
+    return
+  fi
+  [ "$(id -u)" -eq 0 ] || [ -n "${ARVEDEPLOY_ENV_FILE:-}" ] || fail "must run as root"
+
+  tmp_key="$(mktemp "${ETC_DIR}/.github-app.XXXXXX")"
+  trap 'rm -f "${tmp_key}" "${tmp_env:-}"' EXIT
+  printf '%s' "${PEM_B64}" | base64 -d > "${tmp_key}" 2>/dev/null || fail "invalid private key encoding"
+  openssl pkey -in "${tmp_key}" -noout >/dev/null 2>&1 || fail "invalid private key"
+
+  allowed="$(env_get ARVEDEPLOY_GITHUB_ALLOWED_LOGINS)"
+  if [ -n "${ALLOW_LOGIN}" ]; then
+    case ",${allowed}," in
+      *",${ALLOW_LOGIN},"*) ;;
+      *) allowed="${allowed:+${allowed},}${ALLOW_LOGIN}" ;;
+    esac
+  fi
+
+  tmp_env="$(mktemp "${ETC_DIR}/.arvedeploy.XXXXXX")"
+  grep -Ev '^(ARVEDEPLOY_GITHUB_APP_ID|ARVEDEPLOY_GITHUB_APP_SLUG|ARVEDEPLOY_GITHUB_APP_PRIVATE_KEY_FILE|ARVEDEPLOY_GITHUB_CLIENT_ID|ARVEDEPLOY_GITHUB_CLIENT_SECRET|ARVEDEPLOY_GITHUB_APP_WEBHOOK_SECRET|ARVEDEPLOY_GITHUB_ALLOWED_LOGINS|ARVEDEPLOY_PUBLIC_URL)=' \
+    "${ENV_FILE}" > "${tmp_env}" || true
+  {
+    echo "ARVEDEPLOY_PUBLIC_URL='${PUBLIC_URL}'"
+    echo "ARVEDEPLOY_GITHUB_APP_ID='${APP_ID}'"
+    echo "ARVEDEPLOY_GITHUB_APP_SLUG='${APP_SLUG}'"
+    echo "ARVEDEPLOY_GITHUB_APP_PRIVATE_KEY_FILE='${KEY_FILE}'"
+    echo "ARVEDEPLOY_GITHUB_CLIENT_ID='${CLIENT_ID}'"
+    echo "ARVEDEPLOY_GITHUB_CLIENT_SECRET='${CLIENT_SECRET}'"
+    echo "ARVEDEPLOY_GITHUB_APP_WEBHOOK_SECRET='${APP_WEBHOOK_SECRET}'"
+    [ -z "${allowed}" ] || echo "ARVEDEPLOY_GITHUB_ALLOWED_LOGINS='${allowed}'"
+  } >> "${tmp_env}"
+  chmod --reference="${ENV_FILE}" "${tmp_env}" 2>/dev/null || chmod 0640 "${tmp_env}"
+  chown --reference="${ENV_FILE}" "${tmp_env}" 2>/dev/null || true
+
+  if getent group arvedeploy >/dev/null 2>&1; then
+    chown root:arvedeploy "${tmp_key}"
+  fi
+  chmod 0640 "${tmp_key}"
+  mv "${tmp_key}" "${KEY_FILE}"
+  mv "${tmp_env}" "${ENV_FILE}"
+  trap - EXIT
+
+  # Restart after the API has answered the browser: a separate transient
+  # timer, so the restart does not kill this helper's caller mid-request.
+  if [ -z "${ARVEDEPLOY_GITHUB_NO_RESTART:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --quiet --collect --on-active=3 --unit="arvedeploy-github-restart-$$" \
+      /bin/systemctl restart arvedeploy-api arvedeploy-worker >/dev/null 2>&1 || true
+  fi
+  echo "ok app=${APP_SLUG}"
+}
+
+case "${1:-}" in
+  apply) apply ;;
+  *) fail "usage: arvedeploy-github apply < input" ;;
+esac

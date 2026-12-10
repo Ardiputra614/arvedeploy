@@ -165,6 +165,7 @@ const (
 	AuthFlowWebLogin    = "web_login"
 	AuthFlowDeviceLogin = "device_login"
 	AuthFlowAppInstall  = "app_install"
+	AuthFlowAppManifest = "app_manifest"
 )
 
 type Domain struct {

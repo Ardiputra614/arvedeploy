@@ -43,7 +43,29 @@ const INSTALL_MESSAGES: Record<string, string> = {
   forbidden: 'Hanya owner/admin yang bisa menghubungkan GitHub.',
   not_configured: 'GitHub App belum dikonfigurasi di server.',
   save_failed: 'Instalasi gagal disimpan.',
+  app_created: 'GitHub App dibuat. Server sedang dimuat ulang; sebentar lagi kamu diarahkan untuk memilih repository…',
+  app_exists: 'GitHub App sudah terpasang di server ini.',
+  manifest_failed: 'GitHub App tidak bisa diambil dari GitHub (kode kedaluwarsa?). Coba lagi dari Settings.',
+  apply_failed: 'GitHub App dibuat di GitHub, tapi gagal disimpan di server. Lihat: arvedeploy logs api',
 };
+
+// After the GitHub App is created the services restart; wait until the API
+// reports it, then continue to the installation (repository selection).
+async function continueAfterAppCreated() {
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const app = await apiFetch<GitHubAppStatus>('/api/v1/github/app');
+      if (app.configured) {
+        await startAppInstall();
+        return true;
+      }
+    } catch {
+      // API restarting
+    }
+  }
+  return false;
+}
 
 function readAndClearParams(): { loginError?: string; install?: string } {
   const params = new URLSearchParams(window.location.search);
@@ -179,6 +201,10 @@ export default function App() {
         if (res.csrf_token) setCsrfToken(res.csrf_token);
         await afterLogin(res.user);
         if (params.install === 'ok') setShowNew(true);
+        if (params.install === 'app_created') {
+          const ok = await continueAfterAppCreated();
+          if (!ok) setNotice('GitHub App dibuat, tapi server belum memuatnya. Muat ulang halaman, lalu buka Settings.');
+        }
       })
       .catch(() => setUser(null))
       .finally(() => setCheckedSession(true));

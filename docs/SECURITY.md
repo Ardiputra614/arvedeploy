@@ -130,8 +130,14 @@ Docker adalah lapisan isolasi praktis, bukan batas keamanan sempurna terhadap ko
 ## 7.2 Privilege escalation
 - Sudoers hanya mengizinkan `nginx -t`, `systemctl reload nginx`, wrapper
   Certbot, helper runtime, helper build, `arvedeploy-toolchain`
-  (status/ensure/install) dan `arvedeploy-db create` dengan argumen yang
-  divalidasi.
+  (status/ensure/install), `arvedeploy-db create`, dan `arvedeploy-github
+  apply` dengan argumen yang divalidasi.
+- `arvedeploy-github apply` hanya menyimpan GitHub App yang baru dibuat dari
+  tombol "Hubungkan GitHub": semua nilai dicek ketat (tanpa kutip/spasi/baris
+  baru), private key diverifikasi dengan `openssl`, dan helper menolak bila
+  app sudah terpasang (mengganti app hanya lewat `arvedeploy disconnect
+  github` sebagai root). State manifest sekali pakai, terikat ke user, berlaku
+  satu jam.
 - `arvedeploy-certbot` hanya menerima `certonly --webroot` untuk domain/email
   valid; `--config`, hook, plugin, path alternatif, CSR, dan wildcard ditolak.
 - `arvedeploy-runtime` hanya menerima unit `arvedeploy-app-*`, release di bawah

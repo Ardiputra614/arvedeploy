@@ -6,6 +6,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- **Hubungkan GitHub sekali klik** (GitHub App manifest, seperti Dokploy):
+  tombol di Settings membuat GitHub App di GitHub, server menyimpan
+  kredensialnya lewat helper root `arvedeploy-github` dan me-restart layanan.
+  Migration `007_github_manifest.sql`.
+- Login GitHub redirect juga di panel `http://IP:PORT`.
+- `arvedeploy uninstall [--purge-data]`.
 - **Perintah `arvedeploy`** di `/usr/local/bin/arvedeploy`: `help`, `info`,
   `password`, `status`, `logs`, `connect github` / `disconnect github` (wizard
   GitHub App), `panel port|classic|reset-entry`, `domain apps`, `toolchain`,

@@ -12,15 +12,18 @@ import (
 )
 
 type Config struct {
-	ListenAddr             string
-	DatabaseDSN            string
-	DataDir                string
-	ReleasesDir            string
-	ProjectsDir            string
-	NginxSitesDir          string
-	NginxUseSudo           bool
-	MasterKeyHex           string
-	WebhookSecret          string
+	ListenAddr    string
+	DatabaseDSN   string
+	DataDir       string
+	ReleasesDir   string
+	ProjectsDir   string
+	NginxSitesDir string
+	NginxUseSudo  bool
+	MasterKeyHex  string
+	WebhookSecret string
+	// GitHubAppWebhookSecret is the secret GitHub generated for an app created
+	// from the dashboard (manifest flow). Webhooks may be signed with either.
+	GitHubAppWebhookSecret string
 	AccessMode             string // both | domain | ip
 	SSLMode                string // auto | manual | off
 	CanonicalDomain        string
@@ -90,6 +93,7 @@ func LoadFromEnv() (*Config, error) {
 		NginxUseSudo:           getEnvBool("ARVEDEPLOY_NGINX_USE_SUDO", false),
 		MasterKeyHex:           strings.TrimSpace(os.Getenv("ARVEDEPLOY_MASTER_KEY")),
 		WebhookSecret:          os.Getenv("ARVEDEPLOY_WEBHOOK_SECRET"),
+		GitHubAppWebhookSecret: os.Getenv("ARVEDEPLOY_GITHUB_APP_WEBHOOK_SECRET"),
 		AccessMode:             getEnv("ARVEDEPLOY_ACCESS_MODE", "both"),
 		SSLMode:                getEnv("ARVEDEPLOY_SSL_MODE", "auto"),
 		CanonicalDomain:        os.Getenv("ARVEDEPLOY_CANONICAL_DOMAIN"),

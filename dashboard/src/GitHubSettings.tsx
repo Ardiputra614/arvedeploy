@@ -13,8 +13,29 @@ export async function startAppInstall() {
   window.location.href = res.url;
 }
 
+// createGitHubApp sends the owner to GitHub with a prefilled app (manifest
+// flow). GitHub only accepts the manifest as a form POST, so build one.
+export async function createGitHubApp(organization: string) {
+  const res = await apiFetch<{ url: string; manifest: string }>('/api/v1/github/app/manifest', {
+    method: 'POST',
+    body: JSON.stringify({ organization: organization.trim() }),
+  });
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.action = res.url;
+  const input = document.createElement('input');
+  input.type = 'hidden';
+  input.name = 'manifest';
+  input.value = res.manifest;
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+}
+
 export default function GitHubSettings({ app, legacy, onChanged, confirm }: Props) {
   const [token, setToken] = useState('');
+  const [org, setOrg] = useState('');
+  const [useOrg, setUseOrg] = useState(false);
   const [error, setError] = useState('');
 
   async function run(fn: () => Promise<unknown>) {
@@ -68,15 +89,40 @@ export default function GitHubSettings({ app, legacy, onChanged, confirm }: Prop
     );
   }
 
-  if (legacy === null) return null;
-
-  return (
+  const createCard = app && !app.configured && (
     <div className="card">
-      <h3>GitHub (token manual)</h3>
+      <h3>Hubungkan GitHub</h3>
       {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
       <p className="muted">
-        GitHub App belum dikonfigurasi di server. Lihat <code>docs/GITHUB_APP.md</code> untuk login dengan GitHub dan
-        auto deploy tanpa token manual.
+        Sekali klik: GitHub membuat GitHub App khusus server ini (webhook, izin baca repository, dan login GitHub sudah
+        terisi). Setelah kembali ke sini, pilih repository yang boleh di-deploy.
+      </p>
+      <label className="row" style={{ gap: 8, marginBottom: 8 }}>
+        <input type="checkbox" checked={useOrg} onChange={(e) => setUseOrg(e.target.checked)} />
+        Buat di organisasi GitHub
+      </label>
+      {useOrg && (
+        <input placeholder="nama organisasi" value={org} onChange={(e) => setOrg(e.target.value)} style={{ marginBottom: 8 }} />
+      )}
+      <div className="row">
+        <button className="primary" onClick={() => void run(() => createGitHubApp(useOrg ? org : ''))}>
+          Hubungkan GitHub
+        </button>
+      </div>
+    </div>
+  );
+
+  if (legacy === null) return createCard || null;
+
+  return (
+    <>
+    {createCard}
+    <div className="card">
+      <h3>GitHub (token manual)</h3>
+      {!createCard && error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
+      <p className="muted">
+        Cara lama tanpa GitHub App: token pribadi untuk membaca repository. Auto deploy dan login GitHub butuh GitHub
+        App di atas.
       </p>
       {legacy.connected ? (
         <>
@@ -97,5 +143,6 @@ export default function GitHubSettings({ app, legacy, onChanged, confirm }: Prop
         </div>
       )}
     </div>
+    </>
   );
 }

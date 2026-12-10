@@ -139,6 +139,10 @@ arvedeploy update                    # pasang versi terbaru dari GitHub
 
 ## 🐙 Menghubungkan GitHub
 
+Paling mudah: login panel, buka **Settings → Hubungkan GitHub**, klik **Create GitHub App** di GitHub, lalu pilih repository. App ID, private key, dan secret disimpan otomatis; tidak perlu terminal. Lihat [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
+
+Alternatif lewat terminal:
+
 ```bash
 arvedeploy connect github
 ```
