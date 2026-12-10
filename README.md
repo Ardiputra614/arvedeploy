@@ -221,8 +221,9 @@ Data, project, dan aplikasi yang berjalan tidak tersentuh; hanya panel/API yang 
 ### Uninstall
 
 ```bash
-sudo ./scripts/uninstall.sh                 # hapus layanan; data dipertahankan
-sudo ./scripts/uninstall.sh --purge-data    # hapus semua data (konfirmasi DELETE_ALL_DATA)
+arvedeploy uninstall                 # hapus layanan; data dipertahankan
+arvedeploy uninstall --purge-data    # hapus juga data di /etc, /var/lib, /var/cache, /var/log
+# dari folder repo juga bisa: sudo ./scripts/uninstall.sh [--purge-data]
 ```
 
 ---

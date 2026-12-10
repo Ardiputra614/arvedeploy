@@ -784,6 +784,7 @@ install -m 0755 "${REPO_ROOT}/scripts/arvedeploy" /usr/local/bin/arvedeploy
 rm -f /usr/local/bin/arve
 install -m 0755 "${REPO_ROOT}/scripts/backup.sh" /usr/local/share/arvedeploy/backup.sh
 install -m 0755 "${REPO_ROOT}/scripts/restore.sh" /usr/local/share/arvedeploy/restore.sh
+install -m 0755 "${REPO_ROOT}/scripts/uninstall.sh" /usr/local/share/arvedeploy/uninstall.sh
 release_rev="$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || true)"
 printf '%s%s\n' "${RELEASE_VERSION}" "${release_rev:+ (${release_rev})}" > /etc/arvedeploy/release
 chmod 0644 /etc/arvedeploy/release

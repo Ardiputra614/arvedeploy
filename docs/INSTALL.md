@@ -135,6 +135,10 @@ Nilai default: `--access both`, `--ssl auto`. Opsi `--yes` tidak boleh melewati 
 - Backup dulu (`arvedeploy backup`). Prosedur lengkap: [UPGRADE.md](UPGRADE.md).
 
 ## 10. Uninstall
+Perintah: `arvedeploy uninstall` atau `arvedeploy uninstall --purge-data` (sama dengan `sudo ./scripts/uninstall.sh [--purge-data]` dari folder repo; diminta mengetik `UNINSTALL`).
+
+Toolchain Go/Node.js/PHP di `/opt/arvedeploy-toolchain` dipertahankan kecuali `--purge-data`. MariaDB (paket dan database `arv_*`) serta database PostgreSQL `arvedeploy` tidak pernah dihapus otomatis karena bisa dipakai hal lain di server.
+
 `uninstall.sh` default hanya menghapus service, binary, helper, sudoers allowlist, dan konfigurasi Nginx milik ARVEDEPLOY (dashboard vhost, include snippet, dan site `proj_*.conf` di `/etc/nginx/arvedeploy.d`). Data PostgreSQL, backup, release aplikasi, state/cache, dan konfigurasi `/etc/arvedeploy` dipertahankan kecuali operator secara eksplisit memilih `--purge-data` dan mengonfirmasi daftar path yang akan dihapus. Uninstaller menjalankan `nginx -t` sebelum reload dan tidak menghapus default site atau vhost lain.
 
 ## 11. Port default

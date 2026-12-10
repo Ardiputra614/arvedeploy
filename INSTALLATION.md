@@ -94,5 +94,7 @@ Lalu di panel:
 - Update: `arvedeploy update`. Lihat [docs/UPGRADE.md](docs/UPGRADE.md).
 - Backup/restore: `arvedeploy backup`, `arvedeploy restore FILE`. Lihat
   [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
-- Uninstall: `sudo ./scripts/uninstall.sh` mempertahankan database, release,
-  dan backup; `--purge-data` menghapus semuanya setelah konfirmasi.
+- Uninstall: `arvedeploy uninstall` mempertahankan database, release, data
+  aplikasi, backup, dan toolchain; `arvedeploy uninstall --purge-data` ikut
+  menghapus data dan toolchain Go/Node.js/PHP. MariaDB dan database PostgreSQL
+  tidak dihapus otomatis.

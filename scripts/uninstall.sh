@@ -32,14 +32,22 @@ if command -v pkill >/dev/null 2>&1; then
   pkill -u arvedeploy -f '/var/lib/arvedeploy/releases/' 2>/dev/null || true
 fi
 systemctl disable arvedeploy-api arvedeploy-worker 2>/dev/null || true
-rm -f /etc/systemd/system/arvedeploy-api.service /etc/systemd/system/arvedeploy-worker.service
+# App port guard: only useful while ARVEDEPLOY applications exist.
+systemctl disable --now arvedeploy-firewall 2>/dev/null || true
+if command -v nft >/dev/null 2>&1; then
+  nft delete table inet arvedeploy 2>/dev/null || true
+fi
+rm -f /etc/systemd/system/arvedeploy-api.service /etc/systemd/system/arvedeploy-worker.service \
+  /etc/systemd/system/arvedeploy-firewall.service
 systemctl daemon-reload
 rm -rf /opt/arvedeploy
 # Privileged helpers and the sudoers allowlist grant the control-plane workers
 # their narrow root operations. Remove them together with the services.
 rm -f /usr/local/sbin/arvedeploy-build \
       /usr/local/sbin/arvedeploy-runtime \
-      /usr/local/sbin/arvedeploy-certbot
+      /usr/local/sbin/arvedeploy-certbot \
+      /usr/local/sbin/arvedeploy-toolchain \
+      /usr/local/sbin/arvedeploy-db
 rm -f /etc/sudoers.d/arvedeploy-nginx
 # Panel port mode (arvedeploy-panel): its conf.d map and port-80 catch-all.
 rm -f /etc/nginx/conf.d/arvedeploy-panel.conf /etc/nginx/sites-enabled/arvedeploy-default.conf \
@@ -80,18 +88,22 @@ if [[ "${nginx_changed}" == "true" ]] && command -v nginx >/dev/null 2>&1; then
 fi
 
 echo "Removed ARVEDEPLOY services, binaries, privileged helpers, sudoers allowlist, and managed nginx config."
-echo "Preserved: /etc/arvedeploy, /var/lib/arvedeploy, application releases/data, and PostgreSQL database."
+echo "Preserved: /etc/arvedeploy, /var/lib/arvedeploy, application releases/data, PostgreSQL database,"
+echo "           toolchains in /opt/arvedeploy-toolchain (Go, Node.js, PHP) and MariaDB."
 
 if [[ "${PURGE_DATA}" == "true" ]]; then
-  echo "WARNING: --purge-data requested. Paths to delete: /etc/arvedeploy /var/lib/arvedeploy /var/cache/arvedeploy /var/log/arvedeploy"
+  echo "WARNING: --purge-data requested. Paths to delete: /etc/arvedeploy /var/lib/arvedeploy /var/cache/arvedeploy /var/log/arvedeploy /opt/arvedeploy-toolchain"
   read -r -p "Type DELETE_ALL_DATA to confirm permanent removal: " CONFIRM
   if [[ "${CONFIRM}" == "DELETE_ALL_DATA" ]]; then
-    rm -rf /etc/arvedeploy /var/lib/arvedeploy /var/cache/arvedeploy /var/log/arvedeploy
+    rm -rf /etc/arvedeploy /var/lib/arvedeploy /var/cache/arvedeploy /var/log/arvedeploy \
+      /opt/arvedeploy-toolchain
     # Remove per-project runtime groups only after their release trees are gone.
     while IFS=: read -r group _; do
       [[ "${group}" == arvedeploy-app-* ]] && groupdel "${group}" 2>/dev/null || true
     done < <(getent group | grep -E '^arvedeploy-app-')
-    echo "Data directories and per-project runtime groups removed."
+    echo "Data directories, toolchains and per-project runtime groups removed."
+    echo "Not removed: the PostgreSQL database 'arvedeploy' and MariaDB (packages and arv_* databases);"
+    echo "remove them yourself if nothing else on this server uses them."
   else
     echo "Aborted data deletion."
   fi

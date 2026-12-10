@@ -119,6 +119,7 @@ ${B}Server${N}
   arvedeploy backup                         encrypted backup (asks for a passphrase)
   arvedeploy restore FILE                   restore a backup
   arvedeploy update [BRANCH]                install the latest ARVEDEPLOY from GitHub
+  arvedeploy uninstall [--purge-data]       remove ARVEDEPLOY; data is kept unless --purge-data
   arvedeploy version
   arvedeploy help
 EOF
@@ -255,6 +256,30 @@ cmd_update() {
   bash "${dir}/scripts/install.sh" --yes
 }
 
+cmd_uninstall() {
+  local purge="" script answer
+  case "${1:-}" in
+    "") ;;
+    --purge-data) purge="--purge-data" ;;
+    *) fail "usage: arvedeploy uninstall [--purge-data]" ;;
+  esac
+  [[ -f "${SHARE_DIR}/uninstall.sh" ]] || fail "uninstall script not installed; run scripts/uninstall.sh from the repository"
+  echo "${B}This removes the ARVEDEPLOY services, panel, helpers and the arvedeploy command.${N}"
+  echo "Applications deployed with ARVEDEPLOY stop running."
+  if [[ -n "${purge}" ]]; then
+    echo "${R}--purge-data: settings, releases, application data, backups, logs and the Go/Node.js/PHP toolchains are deleted too.${N}"
+  else
+    echo "Kept: database, releases, application data, backups and the Go/Node.js/PHP toolchains (re-installing brings the projects back)."
+  fi
+  answer="$(ask "Type UNINSTALL to continue")"
+  [[ "${answer}" == "UNINSTALL" ]] || fail "cancelled"
+  # The uninstaller deletes ${SHARE_DIR} and this command; run it from a copy.
+  script="$(mktemp /tmp/arvedeploy-uninstall.XXXXXX)"
+  cp "${SHARE_DIR}/uninstall.sh" "${script}"
+  trap 'rm -f "${script}"' EXIT
+  bash "${script}" ${purge} < /dev/tty
+}
+
 # GitHub App: login (device flow, or web login on an https panel), access to
 # repositories and push webhooks.
 cmd_connect_github() {
@@ -384,6 +409,7 @@ main() {
     backup) cmd_backup ;;
     restore) cmd_restore "$@" ;;
     update) cmd_update "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
     connect)
       [[ "${1:-}" == github ]] || fail "usage: arvedeploy connect github"
       shift
