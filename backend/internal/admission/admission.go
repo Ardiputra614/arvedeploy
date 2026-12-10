@@ -1,8 +1,12 @@
 package admission
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/arvedeploy/arvedeploy/internal/models"
@@ -38,11 +42,37 @@ func (h HostMetricsProvider) Snapshot(path string) (SystemMetrics, error) {
 		freeMem = uint64(si.Freeram+si.Bufferram) * uint64(si.Unit)
 		totalMem = uint64(si.Totalram) * uint64(si.Unit)
 	}
+	// MemAvailable counts page cache the kernel can drop at once; MemFree
+	// alone makes a normal, busy server look out of memory.
+	if avail, ok := memAvailable("/proc/meminfo"); ok {
+		freeMem = avail
+	}
 	return SystemMetrics{
 		FreeDiskBytes: freeDisk,
 		FreeMemBytes:  freeMem,
 		TotalMemBytes: totalMem,
 	}, nil
+}
+
+// memAvailable reads MemAvailable (kB) from a meminfo file.
+func memAvailable(path string) (uint64, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) >= 2 && fields[0] == "MemAvailable:" {
+			kb, err := strconv.ParseUint(fields[1], 10, 64)
+			if err != nil {
+				return 0, false
+			}
+			return kb * 1024, true
+		}
+	}
+	return 0, false
 }
 
 // PresetMinMemoryBytes defines baseline RAM headroom required before starting a candidate slot.
