@@ -14,7 +14,7 @@ arvedeploy connect github
 
 Wizard menampilkan semua isian untuk membuat GitHub App (dengan URL panel Anda yang sudah terisi), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Kunci disimpan di `/etc/arvedeploy/github-app.pem` (0640), pengaturan ditulis ke file env, layanan di-restart, dan status login GitHub dicek. Setelah itu langsung ke [bagian 3](#3-hubungkan-akun-atau-organisasi).
 
-Bagian 1–2 di bawah menjelaskan hal yang sama secara manual. Contoh memakai panel `https://panel.example.com`; ganti dengan alamat panel Anda (`arvedeploy info`). Bila panel masih HTTP (misalnya `http://IP:PORT`), login GitHub memakai kode perangkat; login redirect web membutuhkan HTTPS.
+Bagian 1–2 di bawah menjelaskan hal yang sama secara manual. Contoh memakai panel `https://panel.example.com`; ganti dengan alamat panel Anda (`arvedeploy info`). Panel HTTP (misalnya `http://IP:PORT`) juga bisa memakai login redirect biasa; isi Callback URL dengan alamat itu, misalnya `http://IP:PORT/api/v1/auth/github/callback`.
 
 ## 1. Buat GitHub App
 
@@ -77,7 +77,7 @@ Catatan:
 
 - `ARVEDEPLOY_GITHUB_APP_ID`, `_SLUG`, dan `_PRIVATE_KEY_FILE` harus diisi bersamaan. Server menolak start bila hanya sebagian yang diisi.
 - Tanpa `ARVEDEPLOY_GITHUB_CLIENT_SECRET`, hanya login kode perangkat yang aktif.
-- `ARVEDEPLOY_PUBLIC_URL` boleh dikosongkan bila `ARVEDEPLOY_CANONICAL_DOMAIN` sudah benar. Nilai default-nya `https://<canonical domain>`.
+- `ARVEDEPLOY_PUBLIC_URL` adalah alamat panel tanpa kode masuk (`https://panel.example.com` atau `http://IP:PORT`) dan harus sama persis dengan awal Callback URL. Boleh dikosongkan bila `ARVEDEPLOY_CANONICAL_DOMAIN` sudah benar (default `https://<canonical domain>`).
 - Akun dicocokkan dengan **ID numerik GitHub**, bukan username atau email. Mengganti username GitHub tidak memutus akses, dan email tidak pernah dipakai untuk menggabungkan akun.
 
 Lalu restart layanan:

@@ -234,3 +234,20 @@ func TestPublicURLAppsDomainAndAllowedLogins(t *testing.T) {
 		t.Fatal("GitHubLoginAllowed mismatch")
 	}
 }
+
+func TestValidatePublicURL(t *testing.T) {
+	for _, ok := range []string{"https://panel.example.com", "http://203.0.113.7:24085"} {
+		cfg := validProductionConfig()
+		cfg.PublicURL = ok
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("%s: expected valid, got %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"ftp://x.example.com", "http://203.0.113.7:24085/y4ye6j1l", "panel.example.com"} {
+		cfg := validProductionConfig()
+		cfg.PublicURL = bad
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("%s: expected error", bad)
+		}
+	}
+}

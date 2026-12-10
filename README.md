@@ -146,7 +146,7 @@ arvedeploy connect github
 Wizard menampilkan isian untuk membuat GitHub App di `github.com/settings/apps/new` (URL webhook, webhook secret, permission, Device Flow), lalu menanyakan App ID, slug, file private key `.pem`, Client ID/secret, dan username GitHub yang boleh login. Setelah itu:
 
 1. Pasang app ke repository: `https://github.com/apps/<slug>/installations/new`.
-2. Login panel dengan GitHub (kode di `github.com/login/device` bila panel masih HTTP).
+2. Login panel dengan tombol **Masuk dengan GitHub** (redirect biasa, juga di panel `http://IP:PORT`).
 3. Buat project dari repository. Setiap push ke branch project akan build dan deploy otomatis.
 
 Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /root/app.pem --client-id Iv1.xxx --client-secret xxx --allow usernamekamu`. Panduan lengkap: [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
@@ -235,7 +235,7 @@ arvedeploy uninstall --purge-data    # hapus juga data, database arvedeploy, dan
 - Source build hanya dari `github.com`; pnpm/yarn, submodule, Git LFS, private Go module, dan Docker belum didukung.
 - Build berjalan di server yang sama dengan aplikasi; sandbox membatasi dampaknya, tetapi bukan isolasi setingkat VM.
 - Satu instance ARVEDEPLOY per server.
-- Login GitHub lewat redirect web butuh panel HTTPS; di panel HTTP gunakan kode perangkat.
+- Di panel HTTP (tanpa domain/SSL), password dan login GitHub lewat koneksi tidak terenkripsi; pakai domain + HTTPS untuk produksi.
 
 ---
 

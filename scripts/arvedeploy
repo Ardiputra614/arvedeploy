@@ -280,7 +280,7 @@ cmd_uninstall() {
   bash "${script}" ${purge} < /dev/tty
 }
 
-# GitHub App: login (device flow, or web login on an https panel), access to
+# GitHub App: login (redirect, or device flow without a client secret), access to
 # repositories and push webhooks.
 cmd_connect_github() {
   local app_id="" slug="" key="" client_id="" client_secret="" allow="" base webhook_secret
@@ -308,7 +308,7 @@ ${B}1. Create a GitHub App${N}: https://github.com/settings/apps/new
    Homepage URL         : ${base}
    Callback URL         : ${base}/api/v1/auth/github/callback
    Setup URL            : ${base}/api/v1/github/app/setup   (tick "Redirect on update")
-   Enable Device Flow   : ${B}yes${N} (login via github.com/login/device)
+   Enable Device Flow   : yes (optional backup login via github.com/login/device)
    Webhook              : active
    Webhook URL          : ${base}/api/v1/webhooks/github
    Webhook secret       : ${webhook_secret}
@@ -333,7 +333,7 @@ EOF
   [[ -n "${client_id}" ]] || client_id="$(ask "Client ID (Iv...)")"
   [[ -n "${client_id}" ]] || fail "Client ID is required for GitHub login"
   if [[ -z "${client_secret}" ]] && has_tty; then
-    client_secret="$(ask_secret "Client secret (Enter to skip: only device login)")"
+    client_secret="$(ask_secret "Client secret (needed for the normal GitHub login button)")"
   fi
   [[ -n "${allow}" ]] || allow="$(ask "GitHub usernames allowed to log in (comma separated)")"
   allow="$(printf '%s' "${allow}" | tr -d ' @')"
@@ -357,9 +357,9 @@ EOF
     env_unset ARVEDEPLOY_GITHUB_CLIENT_SECRET
   fi
   env_set ARVEDEPLOY_GITHUB_ALLOWED_LOGINS "${allow}"
-  # Web login redirects need an https panel origin; on http the panel uses
-  # device login only.
-  if [[ "${base}" == https://* && -n "${client_secret}" ]]; then
+  # The redirect login ("Masuk dengan GitHub") needs the client secret and the
+  # panel origin; without a secret only device login is offered.
+  if [[ -n "${client_secret}" && "${base}" != "http://SERVER" ]]; then
     env_set ARVEDEPLOY_PUBLIC_URL "${base}"
   fi
   restart_services

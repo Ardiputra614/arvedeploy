@@ -195,9 +195,9 @@ func (c *Config) Validate() error {
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Path != "" || u.RawQuery != "" {
 			return errors.New("ARVEDEPLOY_PUBLIC_URL must be an origin like https://panel.example.com")
 		}
-		if c.Env == "production" && u.Scheme != "https" {
-			return errors.New("ARVEDEPLOY_PUBLIC_URL must use https in production")
-		}
+		// http is allowed so a panel at http://IP:PORT can use the GitHub
+		// redirect login. The password form travels over the same plain
+		// connection, so https stays recommended but is not forced.
 	}
 	if c.AppsDomain != "" && !validHostname(c.AppsDomain) {
 		return errors.New("ARVEDEPLOY_APPS_DOMAIN must be a hostname like apps.example.com")
