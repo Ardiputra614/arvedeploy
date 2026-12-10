@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -280,6 +281,11 @@ func (m *Manager) startSystemd(projectID, releaseID, releaseDir, entrypoint stri
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o750); err != nil {
 		return nil, err
 	}
+	// Create the log as the worker so it can read it back (TailLog); systemd
+	// appends to the existing file.
+	if f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640); err == nil {
+		_ = f.Close()
+	}
 
 	unit := unitName(projectID, releaseID)
 	if _, err := m.runtimeHelper("start", unit, releaseDir, entrypoint, strconv.Itoa(port), envFile, logFile); err != nil {
@@ -509,6 +515,34 @@ func (m *Manager) saveProcessState(s *ProcessState) error {
 
 func (m *Manager) processStatePath(projectID, releaseID string) string {
 	return filepath.Join(m.ReleasesDir, projectID, "runtime", releaseID+".json")
+}
+
+// TailLog returns up to n last lines of a release's process log.
+func (m *Manager) TailLog(projectID, releaseID string, n int) []string {
+	f, err := os.Open(m.LogPath(projectID, releaseID))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	const window = 8 * 1024
+	if st, err := f.Stat(); err == nil && st.Size() > window {
+		_, _ = f.Seek(st.Size()-window, io.SeekStart)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, window))
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	out := lines[:0]
+	for _, l := range lines {
+		if l = strings.TrimRight(l, "\r"); l != "" {
+			if len(l) > 500 {
+				l = l[:500] + "…"
+			}
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // LogPath is the stdout/stderr log path for a native release process.

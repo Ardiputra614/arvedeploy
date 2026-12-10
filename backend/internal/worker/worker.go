@@ -267,6 +267,16 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	logStep("info", "Running candidate health check")
 
 	if err := w.Health.Check(ctx, proj, candidate); err != nil {
+		if w.Runtime != nil && proj.Preset.IsNative() {
+			if lines := w.Runtime.TailLog(proj.ID, candidate.ID, 25); len(lines) > 0 {
+				logStep("error", "Application output (last lines):")
+				for _, l := range lines {
+					logStep("error", "  "+l)
+				}
+			} else {
+				logStep("error", "The application wrote nothing to its log; check that it listens on the PORT variable (or an env var set to 127.0.0.1:${PORT}).")
+			}
+		}
 		candidate.HealthStatus = "unhealthy"
 		_ = w.Store.UpdateRelease(ctx, candidate)
 		return failDeployment("candidate health check failed; active release preserved", err)
