@@ -230,7 +230,7 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
         ) : null}
         <label>
           Health check
-          <input placeholder={preset === 'go-binary' ? '/healthz' : preset === 'wordpress' ? '/arvedeploy-health.php' : '/'} value={healthPath} onChange={(e) => setHealthPath(e.target.value)} />
+          <input placeholder={preset === 'wordpress' ? '/arvedeploy-health.php' : '/'} value={healthPath} onChange={(e) => setHealthPath(e.target.value)} />
         </label>
       </div>
       {preset === 'go-binary' && (

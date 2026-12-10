@@ -301,7 +301,7 @@ func DetectFrom(in RepoFiles) *Detection {
 	}
 
 	if has("go.mod", "file") {
-		d := &Detection{Preset: "go-binary", Framework: "Go", BuildTarget: "."}
+		d := &Detection{Preset: "go-binary", Framework: "Go", BuildTarget: ".", HealthCheckPath: "/"}
 		if !has("main.go", "file") {
 			switch len(in.CmdDirs) {
 			case 1:

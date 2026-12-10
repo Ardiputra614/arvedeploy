@@ -104,7 +104,9 @@ export default function BuildSettings({ project, onSaved }: Props) {
             <label>Frontend (opsional)<input placeholder="frontend/dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
           </>
         )}
-        <label>Health check<input value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></label>
+        <label>Health check<input placeholder="/" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} />
+          <span className="faint small" style={{ fontWeight: 400 }}><code>/</code> cukup memastikan aplikasi menjawab. Path khusus (mis. <code>/api/v1/health</code>) harus menjawab 2xx.</span>
+        </label>
       </div>
       {msg && <p className="small" style={{ color: msg.ok ? 'var(--success)' : 'var(--danger)', marginTop: 0 }}>{msg.text}</p>}
       <button className="primary" disabled={busy || !changed} onClick={() => void save()}>{busy ? 'Menyimpan…' : 'Simpan'}</button>

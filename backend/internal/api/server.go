@@ -434,10 +434,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.HealthCheckPath == "" {
-		req.HealthCheckPath = "/healthz"
-		if req.Preset == models.PresetReactStatic || req.Preset == models.PresetNextJSNode || req.Preset == models.PresetLaravel {
-			req.HealthCheckPath = "/"
-		}
+		// "/" only checks that the app answers; set a specific path for a
+		// stricter check.
+		req.HealthCheckPath = "/"
 		if req.Preset == models.PresetWordPress {
 			// Proves PHP serves the release without depending on whether
 			// WordPress is installed yet (the front page redirects until then).

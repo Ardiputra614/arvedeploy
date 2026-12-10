@@ -6,6 +6,8 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- Health check `/` (default semua preset kecuali WordPress) cukup memastikan
+  aplikasi menjawab HTTP (status < 500); path khusus harus menjawab 2xx/3xx.
 - **Environment dari `.env.example`** (`GET /api/v1/projects/{id}/env/template`)
   dan **Tempel .env**: daftar variabel diisi otomatis, nilai diisi lalu
   disimpan sekaligus.

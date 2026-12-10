@@ -94,10 +94,28 @@ func (h httpHealthChecker) checkOnce(ctx context.Context, project *models.Projec
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != project.HealthCheckStatus {
-		return fmt.Errorf("unexpected health check status: got %d, want %d", resp.StatusCode, project.HealthCheckStatus)
+	return healthStatusOK(project, resp.StatusCode)
+}
+
+// healthStatusOK: with the default path "/" the check only proves the app
+// answers HTTP (any status below 500: many APIs return 404 for "/"). A
+// specific path must answer the expected status, or any 2xx/3xx when the
+// expected status is the default 200.
+func healthStatusOK(project *models.Project, status int) error {
+	want := project.HealthCheckStatus
+	if want == 0 {
+		want = http.StatusOK
 	}
-	return nil
+	if project.HealthCheckPath == "" || project.HealthCheckPath == "/" {
+		if status < 500 {
+			return nil
+		}
+		return fmt.Errorf("app answered %s with status %d", project.HealthCheckPath, status)
+	}
+	if status == want || (want == http.StatusOK && status >= 200 && status < 400) {
+		return nil
+	}
+	return fmt.Errorf("unexpected health check status for %s: got %d, want %d", project.HealthCheckPath, status, want)
 }
 
 func main() {
