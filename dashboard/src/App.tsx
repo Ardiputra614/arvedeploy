@@ -14,25 +14,34 @@ import {
   GitHubRepo,
   SessionUser,
   TERMINAL_STATUSES,
+  NATIVE_PRESETS,
+  presetLabel,
 } from './api';
+import FileManager from './FileManager';
 import LoginPage from './LoginPage';
 import NewProject from './NewProject';
 import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
 
-type Page = 'projects' | 'deployments' | 'domains' | 'environment' | 'logs' | 'monitoring' | 'toolchains' | 'settings';
+type Page = 'projects' | 'project' | 'monitoring' | 'toolchains' | 'settings';
+type Tab = 'overview' | 'deployments' | 'logs' | 'domains' | 'environment' | 'files';
 
-const PAGES: { id: Page; label: string }[] = [
-  { id: 'projects', label: 'Projects' },
-  { id: 'deployments', label: 'Deployments' },
-  { id: 'domains', label: 'Domains' },
+const TABS: { id: Tab; label: string; native?: boolean }[] = [
+  { id: 'overview', label: 'Ringkasan' },
+  { id: 'deployments', label: 'Deployment' },
+  { id: 'logs', label: 'Log' },
+  { id: 'domains', label: 'Domain' },
   { id: 'environment', label: 'Environment' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'monitoring', label: 'Monitoring' },
-  { id: 'toolchains', label: 'Toolchain' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'files', label: 'File', native: true },
 ];
+
+const STATUS_LABEL: Record<string, string> = {
+  SUCCESS: 'Berhasil', FAILED: 'Gagal', QUEUED: 'Antre', BUILDING: 'Build', DEPLOYING: 'Deploy',
+  CANCELLED: 'Dibatalkan', SUPERSEDED: 'Dilewati', ROLLED_BACK: 'Di-rollback',
+  active: 'Aktif', paused: 'Berhenti', degraded: 'Bermasalah', created: 'Baru', ready: 'Siap', deploying: 'Deploy',
+};
+const statusText = (s: string) => STATUS_LABEL[s] || s;
 
 const INSTALL_MESSAGES: Record<string, string> = {
   ok: 'GitHub App terhubung. Pilih repository untuk di-deploy.',
@@ -92,6 +101,9 @@ function projectURL(domains: Domain[] | undefined): string {
 export default function App() {
   const params = useMemo(readAndClearParams, []);
   const [page, setPage] = useState<Page>('projects');
+  const [tab, setTab] = useState<Tab>('overview');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [controlBusy, setControlBusy] = useState('');
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checkedSession, setCheckedSession] = useState(false);
   const [error, setError] = useState('');
@@ -224,7 +236,7 @@ export default function App() {
 
   const streamId = logDeploymentId || deployments[0]?.id || '';
   useEffect(() => {
-    if (page !== 'logs' || !streamId) return;
+    if (page !== 'project' || tab !== 'logs' || !streamId) return;
     setLogs([]);
     const es = new EventSource(`/api/v1/deployments/${streamId}/stream`, { withCredentials: true });
     es.addEventListener('log', (evt) => {
@@ -232,7 +244,7 @@ export default function App() {
       setLogs((prev) => (prev.some((l) => l.seq === parsed.seq) ? prev : [...prev, parsed]));
     });
     return () => es.close();
-  }, [page, streamId]);
+  }, [page, tab, streamId]);
 
   async function handleLogout() {
     await apiFetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined);
@@ -252,6 +264,32 @@ export default function App() {
     }
   }
 
+  async function control(projectId: string, action: 'restart' | 'stop' | 'start') {
+    setControlBusy(action);
+    try {
+      await apiFetch(`/api/v1/projects/${projectId}/${action}`, { method: 'POST' });
+      setNotice(action === 'restart' ? 'Aplikasi di-restart.' : action === 'stop' ? 'Aplikasi dihentikan.' : 'Aplikasi dijalankan.');
+      await loadDashboardData(projectId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setControlBusy('');
+    }
+  }
+
+  function openProject(id: string, t: Tab = 'overview') {
+    setLogDeploymentId('');
+    setTab(t);
+    setPage('project');
+    setMenuOpen(false);
+    void loadDashboardData(id);
+  }
+
+  function go(p: Page) {
+    setPage(p);
+    setMenuOpen(false);
+  }
+
   function confirm(title: string, onConfirm: () => Promise<void>) {
     setConfirmAction({ title, onConfirm });
   }
@@ -259,283 +297,452 @@ export default function App() {
   if (!checkedSession) return null;
   if (!user) return <LoginPage onLoggedIn={afterLogin} initialError={params.loginError} />;
 
-  const fmtGiB = (b: number) => `${(b / (1024 ** 3)).toFixed(2)} GiB`;
+  const fmtGiB = (b: number) => `${(b / (1024 ** 3)).toFixed(1)} GiB`;
   const canManageGitHub = ghApp !== null;
   const appMode = !!ghApp?.configured;
+  const isNative = !!selectedProject && NATIVE_PRESETS.includes(selectedProject.preset);
+  const liveRelease = deployments.find((d) => d.status === 'SUCCESS')?.release_id;
+  const selectedURL = projectURL(domains);
+
+  const projectStatus = (p: Project) => {
+    const latest = projDeployments[p.id]?.[0];
+    if (p.status === 'paused') return 'paused';
+    if (latest && !TERMINAL_STATUSES.includes(latest.status)) return latest.status;
+    if (latest?.status === 'FAILED') return 'FAILED';
+    return p.status;
+  };
+  const dotClass = (st: string) => (st === 'paused' ? '' : statusBadge(st));
+
+  const newProject = (
+    <NewProject
+      repos={ghRepos}
+      appMode={appMode}
+      canInstall={appMode && canManageGitHub}
+      onInstall={() => void startAppInstall().catch((e) => setError((e as Error).message))}
+      onCreated={async (p) => {
+        setShowNew(false);
+        openProject(p.id, 'logs');
+      }}
+    />
+  );
 
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <div className="brand">ARVEDEPLOY</div>
-        {PAGES.map((p) => (
-          <button key={p.id} className={`nav-btn ${page === p.id ? 'active' : ''}`} onClick={() => setPage(p.id)}>
-            {p.label}
+      <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 12.5 8 3l6 9.5" /><path d="M5 12.5h6" />
+            </svg>
+          </span>
+          ARVEDEPLOY
+        </div>
+        <button className={`side-link ${page === 'projects' ? 'active' : ''}`} onClick={() => go('projects')}>
+          Project <span className="count">{projects.length}</span>
+        </button>
+        {projects.map((p) => (
+          <button
+            key={p.id}
+            className={`side-link side-project ${page === 'project' && p.id === selectedProjectId ? 'active' : ''}`}
+            onClick={() => openProject(p.id)}
+          >
+            <span className={`side-dot ${dotClass(projectStatus(p))}`} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>
         ))}
-        <div style={{ marginTop: 'auto', fontSize: '0.8rem', color: 'var(--muted)' }}>
-          <div>{user.github_login ? `@${user.github_login}` : user.email}</div>
-          <button className="nav-btn" onClick={handleLogout}>Logout</button>
+        <div className="nav-group">Server</div>
+        <button className={`side-link ${page === 'monitoring' ? 'active' : ''}`} onClick={() => go('monitoring')}>Monitoring</button>
+        <button className={`side-link ${page === 'toolchains' ? 'active' : ''}`} onClick={() => go('toolchains')}>Toolchain</button>
+        <button className={`side-link ${page === 'settings' ? 'active' : ''}`} onClick={() => go('settings')}>Pengaturan</button>
+        <div className="sidebar-foot">
+          <div className="who">{user.github_login ? `@${user.github_login}` : user.email}</div>
+          <button onClick={handleLogout}>Keluar</button>
         </div>
       </aside>
 
       <main className="main">
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
-          <h1 style={{ margin: 0, fontSize: '1.35rem' }}>{PAGES.find((p) => p.id === page)?.label}</h1>
-          {page !== 'projects' && page !== 'settings' && page !== 'monitoring' && projects.length > 0 && (
-            <select value={selectedProjectId} onChange={(e) => { setLogDeploymentId(''); void loadDashboardData(e.target.value); }}>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.branch})</option>)}
-            </select>
-          )}
-          {page === 'projects' && (
-            <button className="primary" onClick={() => setShowNew((v) => !v)}>{showNew ? 'Tutup' : 'Project baru'}</button>
-          )}
-        </div>
+        <button className="nav-btn bordered menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-label="Menu">Menu</button>
 
         {notice && (
-          <div className="card notice">
-            {notice} <button className="nav-btn" onClick={() => setNotice('')}>×</button>
+          <div className="card notice" role="status">
+            <span>{notice}</span> <button onClick={() => setNotice('')} aria-label="Tutup">×</button>
           </div>
         )}
-        {error && <div className="card" style={{ borderColor: 'var(--danger)' }}>{error}</div>}
+        {error && (
+          <div className="card alert" role="alert">
+            <span>{error}</span> <button onClick={() => setError('')} aria-label="Tutup">×</button>
+          </div>
+        )}
 
         {page === 'projects' && (
           <>
-            {(showNew || projects.length === 0) && (
-              <NewProject
-                repos={ghRepos}
-                appMode={appMode}
-                canInstall={appMode && canManageGitHub}
-                onInstall={() => void startAppInstall().catch((e) => setError((e as Error).message))}
-                onCreated={async (p) => {
-                  setShowNew(false);
-                  await loadDashboardData(p.id);
-                  setPage('deployments');
-                }}
-              />
-            )}
-            <div className="project-grid">
-              {projects.map((p) => {
-                const latest = projDeployments[p.id]?.[0];
-                const url = projectURL(projDomains[p.id]);
-                return (
-                  <div key={p.id} className="card project-card">
-                    <div className="row" style={{ justifyContent: 'space-between' }}>
-                      <strong>{p.name}</strong>
-                      <span className={`badge ${statusBadge(latest?.status || p.status)}`}>{latest?.status || p.status}</span>
-                    </div>
-                    {url ? <a href={url} target="_blank" rel="noreferrer" className="link">{url.replace(/^https?:\/\//, '')}</a> : <span className="muted">Belum ada domain</span>}
-                    <div className="muted small">
-                      {p.repo_full_name ? (
-                        <a href={`https://github.com/${p.repo_full_name}/tree/${p.branch}`} target="_blank" rel="noreferrer" className="muted">
-                          {p.repo_full_name} @ {p.branch}
-                        </a>
-                      ) : 'Upload artifact'}
-                      {' · '}{p.preset === 'react-static' ? 'Static' : p.preset === 'nextjs-node' ? 'Next.js' : p.preset === 'laravel' ? 'Laravel' : p.preset === 'wordpress' ? 'WordPress' : 'Go'}
-                    </div>
-                    {latest && (
-                      <div className="muted small">
-                        <code>{latest.commit_sha.slice(0, 7)}</code> · {latest.trigger_type === 'github_webhook' ? 'push' : latest.trigger_type} · {timeAgo(latest.started_at)}
-                      </div>
-                    )}
-                    <div className="row" style={{ marginTop: 8 }}>
-                      <button className="nav-btn bordered" onClick={() => { void loadDashboardData(p.id); setPage('deployments'); }}>Deployments</button>
-                      {p.repo_full_name && <button className="nav-btn bordered" onClick={() => void redeploy(p.id)}>Deploy ulang</button>}
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="page-head">
+              <div>
+                <h1>Project</h1>
+                <p>Setiap push ke branch produksi otomatis di-build dan di-deploy.</p>
+              </div>
+              {projects.length > 0 && (
+                <button className={showNew ? 'ghost' : 'primary'} onClick={() => setShowNew((v) => !v)}>{showNew ? 'Tutup' : 'Project baru'}</button>
+              )}
             </div>
+            {(showNew || projects.length === 0) && newProject}
+            {projects.length > 0 && (
+              <div className="card flush">
+                <table>
+                  <thead>
+                    <tr><th>Project</th><th>Status</th><th className="hide-sm">Alamat</th><th className="hide-sm">Deploy terakhir</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {projects.map((p) => {
+                      const latest = projDeployments[p.id]?.[0];
+                      const url = projectURL(projDomains[p.id]);
+                      const st = projectStatus(p);
+                      return (
+                        <tr key={p.id} className="clickable" onClick={() => openProject(p.id)}>
+                          <td>
+                            <div className="project-name">{p.name}</div>
+                            <div className="project-sub">{presetLabel(p.preset)}{p.repo_full_name ? ` · ${p.repo_full_name}` : ''}</div>
+                          </td>
+                          <td><span className={`badge ${dotClass(st)}`}>{statusText(st)}</span></td>
+                          <td className="hide-sm">
+                            {url ? (
+                              <a href={url} target="_blank" rel="noreferrer" className="link" onClick={(e) => e.stopPropagation()}>{url.replace(/^https?:\/\//, '')}</a>
+                            ) : <span className="faint">Belum ada domain</span>}
+                          </td>
+                          <td className="hide-sm muted small">
+                            {latest ? <><code>{latest.commit_sha.slice(0, 7)}</code> {timeAgo(latest.started_at)}</> : '—'}
+                          </td>
+                          <td className="actions">
+                            {p.repo_full_name && (
+                              <button className="nav-btn bordered small" onClick={(e) => { e.stopPropagation(); void redeploy(p.id); }}>Deploy ulang</button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {notifications.length > 0 && (
               <div className="card">
-                <h3>Notifikasi terbaru</h3>
-                <ul>{notifications.slice(0, 5).map((n) => <li key={n.id}><strong>[{n.severity}]</strong> {n.title} — {n.message}</li>)}</ul>
+                <h3>Aktivitas terbaru</h3>
+                <table>
+                  <tbody>
+                    {notifications.slice(0, 6).map((n) => (
+                      <tr key={n.id}>
+                        <td style={{ width: 110 }}>
+                          <span className={`badge ${n.severity === 'critical' ? 'err' : n.severity === 'warning' ? 'warn' : ''}`}>{n.severity === 'critical' ? 'penting' : n.severity === 'warning' ? 'peringatan' : 'info'}</span>
+                        </td>
+                        <td><strong>{n.title}</strong> <span className="muted">{n.message}</span></td>
+                        <td className="muted small hide-sm" style={{ textAlign: 'right' }}>{timeAgo(n.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </>
         )}
 
-        {page === 'deployments' && (
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-              <h3 style={{ margin: 0 }}>Riwayat deployment {selectedProject ? `— ${selectedProject.name}` : ''}</h3>
-              {selectedProject?.repo_full_name && (
-                <button className="primary" onClick={() => void redeploy(selectedProjectId)}>Deploy branch {selectedProject.branch}</button>
-              )}
-            </div>
-            <table>
-              <thead><tr><th>Commit</th><th>Pemicu</th><th>Status</th><th>Mulai</th><th>Aksi</th></tr></thead>
-              <tbody>
-                {deployments.map((d) => (
-                  <tr key={d.id}>
-                    <td>
-                      {selectedProject?.repo_full_name && /^[0-9a-f]{40}$/i.test(d.commit_sha) ? (
-                        <a className="link" href={`https://github.com/${selectedProject.repo_full_name}/commit/${d.commit_sha}`} target="_blank" rel="noreferrer"><code>{d.commit_sha.slice(0, 7)}</code></a>
-                      ) : <code>{d.commit_sha.slice(0, 8)}</code>}
-                    </td>
-                    <td>{d.trigger_type === 'github_webhook' ? 'git push' : d.trigger_type}</td>
-                    <td>
-                      <span className={`badge ${statusBadge(d.status)}`}>{d.status}</span>
-                      {d.error_message && <div className="muted small">{d.error_message}</div>}
-                    </td>
-                    <td className="muted small">{timeAgo(d.started_at)}</td>
-                    <td className="row">
-                      <button className="nav-btn bordered" onClick={() => { setLogDeploymentId(d.id); setPage('logs'); }}>Log</button>
-                      {d.release_id && d.status === 'SUCCESS' && (
-                        <button className="danger" onClick={() => confirm(`Rollback ke release ${d.release_id}?`, async () => {
-                          await apiFetch(`/api/v1/deployments/${d.id}/rollback`, { method: 'POST' });
-                          await loadDashboardData(selectedProjectId);
-                        })}>Rollback</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {deployments.length === 0 && <tr><td colSpan={5} className="muted">Belum ada deployment.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {page === 'domains' && (
-          <div className="card">
-            <h3>Domain &amp; HTTPS</h3>
-            <div className="row" style={{ marginBottom: 12 }}>
-              <input placeholder="app.example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
-              <button className="primary" onClick={async () => {
-                if (!selectedProjectId || !newDomain) return;
-                try {
-                  await apiFetch(`/api/v1/projects/${selectedProjectId}/domains`, {
-                    method: 'POST',
-                    body: JSON.stringify({ hostname: newDomain.trim().toLowerCase() }),
-                  });
-                  setNewDomain('');
-                  await loadDashboardData(selectedProjectId);
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}>Tambah domain</button>
-            </div>
-            <p className="muted small">Arahkan DNS A record domain ke IP server ini. HTTPS dibuat otomatis setelah deploy berikutnya bila SSL mode = auto.</p>
-            <table>
-              <thead><tr><th>Hostname</th><th>HTTPS</th><th /></tr></thead>
-              <tbody>
-                {domains.map((dom) => (
-                  <tr key={dom.id}>
-                    <td><a className="link" href={`${dom.tls_status === 'active' ? 'https' : 'http'}://${dom.hostname}`} target="_blank" rel="noreferrer">{dom.hostname}</a></td>
-                    <td><span className={`badge ${dom.tls_status === 'active' ? 'ok' : dom.tls_status === 'failed' ? 'err' : 'warn'}`}>{dom.tls_status}</span></td>
-                    <td className="row">
-                      {dom.tls_status !== 'active' && (
-                        <button className="nav-btn bordered" onClick={async () => {
-                          try {
-                            await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}/tls`, { method: 'POST' });
-                          } catch (e) {
-                            setError((e as Error).message);
-                          }
-                          await loadDashboardData(selectedProjectId);
-                        }}>Buat HTTPS</button>
-                      )}
-                      <button className="danger" onClick={() => confirm(`Hapus domain ${dom.hostname}?`, async () => {
-                        await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}`, { method: 'DELETE' });
-                        await loadDashboardData(selectedProjectId);
-                      })}>Hapus</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {page === 'environment' && selectedProjectId && (projects.find((p) => p.id === selectedProjectId)?.preset === 'laravel' || projects.find((p) => p.id === selectedProjectId)?.preset === 'wordpress') && (
-          <ProjectDatabase projectId={selectedProjectId} onCreated={() => loadDashboardData(selectedProjectId)} />
-        )}
-
-        {page === 'environment' && (
-          <div className="card">
-            <h3>Environment variables (terenkripsi, selalu disamarkan)</h3>
-            <div className="row" style={{ marginBottom: 12 }}>
-              <input placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} />
-              <input type="password" placeholder="Nilai rahasia" value={envVal} onChange={(e) => setEnvVal(e.target.value)} />
-              <select value={envScope} onChange={(e) => setEnvScope(e.target.value as 'runtime' | 'build')}>
-                <option value="runtime">runtime</option>
-                <option value="build">build</option>
-              </select>
-              <button className="primary" onClick={async () => {
-                if (!selectedProjectId || !envKey) return;
-                try {
-                  await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(envKey)}`, {
-                    method: 'PUT',
-                    body: JSON.stringify({ value: envVal, scope: envScope }),
-                  });
-                  setEnvKey(''); setEnvVal('');
-                  await loadDashboardData(selectedProjectId);
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}>Simpan</button>
-            </div>
-            <p className="muted small">Perubahan berlaku pada deployment berikutnya.</p>
-            <table>
-              <thead><tr><th>Key</th><th>Scope</th><th>Nilai</th><th /></tr></thead>
-              <tbody>
-                {envVars.map((ev) => (
-                  <tr key={ev.id}>
-                    <td><code>{ev.key}</code></td><td>{ev.scope}</td><td><code>{ev.masked_value}</code></td>
-                    <td>
-                      <button className="danger" onClick={() => confirm(`Hapus ${ev.key} (${ev.scope})?`, async () => {
-                        await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(ev.key)}?scope=${ev.scope}`, { method: 'DELETE' });
-                        await loadDashboardData(selectedProjectId);
-                      })}>Hapus</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {page === 'logs' && (
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>Log build &amp; deploy {streamId && <code>{streamId}</code>}</h3>
+        {page === 'project' && selectedProject && (
+          <>
+            <div className="project-head">
+              <h1>
+                {selectedProject.name}
+                <span className={`badge ${dotClass(projectStatus(selectedProject))}`}>{statusText(projectStatus(selectedProject))}</span>
+              </h1>
               <div className="row">
-                <select value={streamId} onChange={(e) => setLogDeploymentId(e.target.value)}>
-                  {deployments.map((d) => <option key={d.id} value={d.id}>{d.commit_sha.slice(0, 7)} · {d.status}</option>)}
-                </select>
-                <select value={logFilter} onChange={(e) => setLogFilter(e.target.value as typeof logFilter)}>
-                  <option value="all">Semua</option>
-                  <option value="info">info</option>
-                  <option value="warn">warn</option>
-                  <option value="error">error</option>
-                </select>
+                {selectedURL && <a className="nav-btn bordered" href={selectedURL} target="_blank" rel="noreferrer">Buka situs</a>}
+                {isNative && selectedProject.status !== 'paused' && (
+                  <>
+                    <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => confirm(
+                      'Restart aplikasi? Aplikasi berhenti beberapa detik, lalu jalan lagi dengan Environment terbaru.',
+                      () => control(selectedProject.id, 'restart'),
+                    )}>{controlBusy === 'restart' ? 'Restart…' : 'Restart'}</button>
+                    <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => confirm(
+                      'Hentikan aplikasi? Situs tidak bisa diakses sampai dijalankan lagi.',
+                      () => control(selectedProject.id, 'stop'),
+                    )}>{controlBusy === 'stop' ? 'Menghentikan…' : 'Stop'}</button>
+                  </>
+                )}
+                {isNative && selectedProject.status === 'paused' && (
+                  <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => void control(selectedProject.id, 'start')}>
+                    {controlBusy === 'start' ? 'Menjalankan…' : 'Jalankan'}
+                  </button>
+                )}
+                {selectedProject.repo_full_name && (
+                  <button className="primary" onClick={() => void redeploy(selectedProject.id)}>Deploy ulang</button>
+                )}
               </div>
             </div>
-            <div className="log-box">
-              {logs.filter((l) => logFilter === 'all' || l.level === logFilter).map((l) => (
-                <div key={l.seq} className={`log-${l.level}`}>[{l.level.toUpperCase()}] {l.message}</div>
-              ))}
-              {logs.length === 0 && <div style={{ color: 'var(--muted)' }}>Menunggu log…</div>}
+            <div className="project-meta">
+              <span>{presetLabel(selectedProject.preset)}</span>
+              {selectedProject.repo_full_name && (
+                <a href={`https://github.com/${selectedProject.repo_full_name}/tree/${selectedProject.branch}`} target="_blank" rel="noreferrer">
+                  {selectedProject.repo_full_name} <code>{selectedProject.branch}</code>
+                </a>
+              )}
+              {selectedURL && <a href={selectedURL} target="_blank" rel="noreferrer">{selectedURL.replace(/^https?:\/\//, '')}</a>}
             </div>
-          </div>
+            <div className="tabs" role="tablist">
+              {TABS.filter((t) => !t.native || isNative).map((t) => (
+                <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {tab === 'overview' && (
+              <div className="overview">
+                <div className="card">
+                  <h3>Riwayat rilis</h3>
+                  {deployments.length === 0 ? (
+                    <p className="muted">Belum ada deployment. Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</p>
+                  ) : (
+                    <div className="rail">
+                      {deployments.slice(0, 8).reverse().map((d) => {
+                        const live = d.release_id && d.release_id === liveRelease;
+                        return (
+                          <button
+                            key={d.id}
+                            className={`rail-step ${statusBadge(d.status)} ${live ? 'live' : ''}`}
+                            title={`${statusText(d.status)}${d.error_message ? `: ${d.error_message}` : ''}`}
+                            onClick={() => { setLogDeploymentId(d.id); setTab('logs'); }}
+                          >
+                            <span className="rail-node" />
+                            <span className="rail-sha">{/^[0-9a-f]{7,}$/i.test(d.commit_sha) ? d.commit_sha.slice(0, 7) : 'manual'}</span>
+                            <span className="rail-when">{live ? 'aktif' : timeAgo(d.started_at)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {deployments[0]?.status === 'FAILED' && deployments[0].error_message && (
+                    <p className="small" style={{ color: 'var(--danger)', marginBottom: 0 }}>Deploy terakhir gagal: {deployments[0].error_message}</p>
+                  )}
+                </div>
+                <div className="card">
+                  <h3>Detail</h3>
+                  <dl className="facts">
+                    <dt>Framework</dt><dd>{presetLabel(selectedProject.preset)}</dd>
+                    <dt>Branch</dt><dd><code>{selectedProject.branch}</code></dd>
+                    <dt>Health check</dt><dd><code>{selectedProject.health_check_path || '/'}</code></dd>
+                    <dt>Domain</dt><dd>{domains.length ? domains.map((d) => d.hostname).join(', ') : <span className="faint">belum ada</span>}</dd>
+                    <dt>Slug</dt><dd><code>{selectedProject.slug}</code></dd>
+                  </dl>
+                </div>
+              </div>
+            )}
+
+            {tab === 'deployments' && (
+              <div className="card flush">
+                <table>
+                  <thead><tr><th>Commit</th><th>Pemicu</th><th>Status</th><th className="hide-sm">Mulai</th><th /></tr></thead>
+                  <tbody>
+                    {deployments.map((d) => (
+                      <tr key={d.id}>
+                        <td>
+                          {selectedProject.repo_full_name && /^[0-9a-f]{40}$/i.test(d.commit_sha) ? (
+                            <a className="link" href={`https://github.com/${selectedProject.repo_full_name}/commit/${d.commit_sha}`} target="_blank" rel="noreferrer"><code>{d.commit_sha.slice(0, 7)}</code></a>
+                          ) : <code>{d.commit_sha.slice(0, 8)}</code>}
+                          {d.release_id && d.release_id === liveRelease && <span className="badge ok" style={{ marginLeft: 8 }}>aktif</span>}
+                        </td>
+                        <td>{d.trigger_type === 'github_webhook' ? 'git push' : d.trigger_type === 'manual' ? 'manual' : d.trigger_type}</td>
+                        <td>
+                          <span className={`badge ${statusBadge(d.status)}`}>{statusText(d.status)}</span>
+                          {d.error_message && <div className="muted small" style={{ marginTop: 4 }}>{d.error_message}</div>}
+                        </td>
+                        <td className="muted small hide-sm">{timeAgo(d.started_at)}</td>
+                        <td className="actions">
+                          <button className="nav-btn small" onClick={() => { setLogDeploymentId(d.id); setTab('logs'); }}>Log</button>
+                          {d.release_id && d.status === 'SUCCESS' && d.release_id !== liveRelease && (
+                            <button className="nav-btn bordered small" onClick={() => confirm(`Kembalikan situs ke commit ${d.commit_sha.slice(0, 7)}?`, async () => {
+                              await apiFetch(`/api/v1/deployments/${d.id}/rollback`, { method: 'POST' });
+                              await loadDashboardData(selectedProjectId);
+                            })}>Rollback</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {deployments.length === 0 && <tr><td colSpan={5} className="muted">Belum ada deployment.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {tab === 'logs' && (
+              <div className="card">
+                <div className="row spread" style={{ marginBottom: 12 }}>
+                  <h3 style={{ margin: 0 }}>Log build &amp; deploy</h3>
+                  <div className="row">
+                    <select value={streamId} onChange={(e) => setLogDeploymentId(e.target.value)} aria-label="Deployment">
+                      {deployments.map((d) => <option key={d.id} value={d.id}>{d.commit_sha.slice(0, 7)} · {statusText(d.status)}</option>)}
+                    </select>
+                    <select value={logFilter} onChange={(e) => setLogFilter(e.target.value as typeof logFilter)} aria-label="Level">
+                      <option value="all">Semua level</option>
+                      <option value="info">info</option>
+                      <option value="warn">warn</option>
+                      <option value="error">error</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="log-box">
+                  {logs.filter((l) => logFilter === 'all' || l.level === logFilter).map((l) => (
+                    <div key={l.seq} className={`log-${l.level}`}>{l.message}</div>
+                  ))}
+                  {logs.length === 0 && <div style={{ color: '#8a9aa8' }}>{deployments.length ? 'Menunggu log…' : 'Belum ada deployment.'}</div>}
+                </div>
+              </div>
+            )}
+
+            {tab === 'domains' && (
+              <div className="card">
+                <h3>Domain &amp; HTTPS</h3>
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <input placeholder="app.example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} style={{ minWidth: 260 }} />
+                  <button className="primary" onClick={async () => {
+                    if (!selectedProjectId || !newDomain) return;
+                    try {
+                      await apiFetch(`/api/v1/projects/${selectedProjectId}/domains`, {
+                        method: 'POST',
+                        body: JSON.stringify({ hostname: newDomain.trim().toLowerCase() }),
+                      });
+                      setNewDomain('');
+                      await loadDashboardData(selectedProjectId);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}>Tambah domain</button>
+                </div>
+                <p className="muted small">Arahkan A record domain ke IP server ini. HTTPS dibuat otomatis bila SSL mode = auto.</p>
+                <table>
+                  <thead><tr><th>Domain</th><th>HTTPS</th><th /></tr></thead>
+                  <tbody>
+                    {domains.map((dom) => (
+                      <tr key={dom.id}>
+                        <td><a className="link" href={`${dom.tls_status === 'active' ? 'https' : 'http'}://${dom.hostname}`} target="_blank" rel="noreferrer">{dom.hostname}</a></td>
+                        <td><span className={`badge ${dom.tls_status === 'active' ? 'ok' : dom.tls_status === 'failed' ? 'err' : 'warn'}`}>{dom.tls_status === 'active' ? 'aktif' : dom.tls_status === 'failed' ? 'gagal' : 'menunggu'}</span></td>
+                        <td className="actions">
+                          {dom.tls_status !== 'active' && (
+                            <button className="nav-btn bordered small" onClick={async () => {
+                              try {
+                                await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}/tls`, { method: 'POST' });
+                              } catch (e) {
+                                setError((e as Error).message);
+                              }
+                              await loadDashboardData(selectedProjectId);
+                            }}>Buat HTTPS</button>
+                          )}
+                          <button className="danger small" onClick={() => confirm(`Hapus domain ${dom.hostname}?`, async () => {
+                            await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}`, { method: 'DELETE' });
+                            await loadDashboardData(selectedProjectId);
+                          })}>Hapus</button>
+                        </td>
+                      </tr>
+                    ))}
+                    {domains.length === 0 && <tr><td colSpan={3} className="muted">Belum ada domain.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {tab === 'environment' && (selectedProject.preset === 'laravel' || selectedProject.preset === 'wordpress') && (
+              <ProjectDatabase projectId={selectedProjectId} onCreated={() => loadDashboardData(selectedProjectId)} />
+            )}
+
+            {tab === 'environment' && (
+              <div className="card">
+                <h3>Environment variables</h3>
+                <p className="muted small">Disimpan terenkripsi dan selalu disamarkan. Berlaku setelah deploy berikutnya{isNative ? ' atau Restart' : ''}.</p>
+                <div className="row" style={{ marginBottom: 12 }}>
+                  <input placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} />
+                  <input type="password" placeholder="Nilai" value={envVal} onChange={(e) => setEnvVal(e.target.value)} />
+                  <select value={envScope} onChange={(e) => setEnvScope(e.target.value as 'runtime' | 'build')} aria-label="Scope">
+                    <option value="runtime">runtime</option>
+                    <option value="build">build</option>
+                  </select>
+                  <button className="primary" onClick={async () => {
+                    if (!selectedProjectId || !envKey) return;
+                    try {
+                      await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(envKey)}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ value: envVal, scope: envScope }),
+                      });
+                      setEnvKey(''); setEnvVal('');
+                      await loadDashboardData(selectedProjectId);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}>Simpan</button>
+                </div>
+                <table>
+                  <thead><tr><th>Key</th><th>Scope</th><th>Nilai</th><th /></tr></thead>
+                  <tbody>
+                    {envVars.map((ev) => (
+                      <tr key={ev.id}>
+                        <td><code>{ev.key}</code></td><td className="muted">{ev.scope}</td><td><code className="faint">{ev.masked_value}</code></td>
+                        <td className="actions">
+                          <button className="danger small" onClick={() => confirm(`Hapus ${ev.key} (${ev.scope})?`, async () => {
+                            await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(ev.key)}?scope=${ev.scope}`, { method: 'DELETE' });
+                            await loadDashboardData(selectedProjectId);
+                          })}>Hapus</button>
+                        </td>
+                      </tr>
+                    ))}
+                    {envVars.length === 0 && <tr><td colSpan={4} className="muted">Belum ada variabel.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {tab === 'files' && isNative && <FileManager projectId={selectedProjectId} confirm={confirm} />}
+          </>
         )}
 
         {page === 'monitoring' && (
-          <div className="card">
-            <h3>Resource server</h3>
+          <>
+            <div className="page-head"><div><h1>Monitoring</h1><p>Sumber daya server saat ini.</p></div></div>
             {serverStats ? (
               <div className="grid">
-                <div><div className="muted small">Total RAM</div><div className="metric">{fmtGiB(serverStats.total_mem_bytes)}</div></div>
-                <div><div className="muted small">RAM bebas</div><div className="metric">{fmtGiB(serverStats.free_mem_bytes)}</div></div>
-                <div><div className="muted small">Disk bebas</div><div className="metric">{fmtGiB(serverStats.free_disk_bytes)}</div></div>
-                <div><div className="muted small">Project</div><div className="metric">{projects.length}</div></div>
+                <div className="card stat">
+                  <div className="label">RAM terpakai</div>
+                  <div className="metric">{fmtGiB(serverStats.total_mem_bytes - serverStats.free_mem_bytes)}</div>
+                  <div className="muted small">dari {fmtGiB(serverStats.total_mem_bytes)}</div>
+                  {(() => {
+                    const pct = serverStats.total_mem_bytes ? Math.round(100 * (1 - serverStats.free_mem_bytes / serverStats.total_mem_bytes)) : 0;
+                    return <div className={`meter ${pct > 85 ? 'hot' : ''}`}><span style={{ width: `${pct}%` }} /></div>;
+                  })()}
+                </div>
+                <div className="card stat">
+                  <div className="label">Disk bebas</div>
+                  <div className="metric">{fmtGiB(serverStats.free_disk_bytes)}</div>
+                </div>
+                <div className="card stat">
+                  <div className="label">CPU</div>
+                  <div className="metric">{Math.round(serverStats.cpu_percent || 0)}%</div>
+                  <div className={`meter ${(serverStats.cpu_percent || 0) > 85 ? 'hot' : ''}`}><span style={{ width: `${Math.min(100, serverStats.cpu_percent || 0)}%` }} /></div>
+                </div>
+                <div className="card stat">
+                  <div className="label">Project</div>
+                  <div className="metric">{projects.length}</div>
+                  <div className="muted small">{projects.filter((p) => p.status === 'paused').length} dihentikan</div>
+                </div>
               </div>
-            ) : <p className="muted">Metrik tidak tersedia untuk akun ini.</p>}
-          </div>
+            ) : <div className="card"><p className="muted" style={{ margin: 0 }}>Metrik tidak tersedia untuk akun ini.</p></div>}
+          </>
         )}
 
-        {page === 'toolchains' && <Toolchains confirm={confirm} />}
+        {page === 'toolchains' && (
+          <>
+            <div className="page-head"><div><h1>Toolchain</h1><p>Go, Node.js, PHP, dan MariaDB untuk build dan menjalankan project.</p></div></div>
+            <Toolchains confirm={confirm} />
+          </>
+        )}
 
         {page === 'settings' && (
           <>
+            <div className="page-head"><div><h1>Pengaturan</h1><p>GitHub dan server.</p></div></div>
             <GitHubSettings
               app={ghApp}
               legacy={ghLegacy}
@@ -544,25 +751,29 @@ export default function App() {
             />
             <div className="card">
               <h3>Server</h3>
-              <p>Access mode: <strong>{serverStats?.access_mode ?? '-'}</strong> · SSL mode: <strong>{serverStats?.ssl_mode ?? '-'}</strong></p>
+              <dl className="facts">
+                <dt>Akses panel</dt><dd>{serverStats?.access_mode ?? '—'}</dd>
+                <dt>SSL</dt><dd>{serverStats?.ssl_mode ?? '—'}</dd>
+              </dl>
             </div>
           </>
         )}
 
         {confirmAction && (
-          <div className="modal-backdrop">
-            <div className="modal">
+          <div className="modal-backdrop" onClick={() => setConfirmAction(null)}>
+            <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
               <h3>Konfirmasi</h3>
-              <p>{confirmAction.title}</p>
-              <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button className="nav-btn" onClick={() => setConfirmAction(null)}>Batal</button>
-                <button className="danger" onClick={async () => {
+              <p className="muted">{confirmAction.title}</p>
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
+                <button className="nav-btn bordered" onClick={() => setConfirmAction(null)}>Batal</button>
+                <button className="primary" onClick={async () => {
+                  const action = confirmAction;
+                  setConfirmAction(null);
                   try {
-                    await confirmAction.onConfirm();
+                    await action.onConfirm();
                   } catch (e) {
                     setError((e as Error).message);
                   }
-                  setConfirmAction(null);
                 }}>Lanjutkan</button>
               </div>
             </div>

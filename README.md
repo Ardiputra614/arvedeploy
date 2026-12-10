@@ -164,6 +164,8 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 3. **Domain**: tambahkan domain sendiri (HTTPS otomatis), atau aktifkan alamat otomatis dengan `arvedeploy domain apps sslip` tanpa membeli domain.
 4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Pantau log build dan deploy secara real-time.
 5. **Rollback** ke release sebelumnya kapan saja dari dashboard.
+6. **Restart / Stop / Jalankan** aplikasi dari halaman project (Next.js, Go, Laravel, WordPress). Restart memuat ulang Environment; aplikasi berhenti beberapa detik. Deploy ulang tetap tanpa downtime.
+7. Tab **File**: kelola data permanen aplikasi (upload WordPress, `storage/` Laravel, SQLite) — lihat, unggah, edit teks, unduh, ganti nama, hapus (maks. 50 MB per file). Kode aplikasi tetap lewat Git.
 
 Ringkas per jenis:
 

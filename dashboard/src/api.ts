@@ -25,6 +25,34 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return data as T;
 }
 
+/** apiRaw is for non-JSON bodies (file manager). Errors still come back as JSON. */
+export async function apiRaw(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
+  if (init.method && init.method !== 'GET' && csrfToken) {
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+  const res = await fetch(path, { ...init, credentials: 'same-origin', headers });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return res;
+}
+
+export interface FileEntry {
+  name: string;
+  type: 'file' | 'dir' | 'symlink' | 'other';
+  size: number;
+  mode: string;
+  mod_time: string;
+}
+
+export const NATIVE_PRESETS = ['go-binary', 'nextjs-node', 'laravel', 'wordpress'];
+
+export function presetLabel(p: string): string {
+  return ({ 'react-static': 'Static', 'nextjs-node': 'Next.js', 'go-binary': 'Go', laravel: 'Laravel', wordpress: 'WordPress' } as Record<string, string>)[p] || p;
+}
+
 export interface Project {
   id: string;
   name: string;

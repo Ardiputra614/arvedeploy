@@ -132,6 +132,12 @@ Docker adalah lapisan isolasi praktis, bukan batas keamanan sempurna terhadap ko
   Certbot, helper runtime, helper build, `arvedeploy-toolchain`
   (status/ensure/install), `arvedeploy-db create`, dan `arvedeploy-github
   apply` dengan argumen yang divalidasi.
+- `/opt/arvedeploy/arvedeploy-api files` (file manager) hanya bekerja di
+  `/var/lib/arvedeploy/apps/<key>` dengan key tervalidasi. Setiap komponen
+  path dibuka dengan `openat(O_NOFOLLOW)`, jadi symlink buatan aplikasi tidak
+  bisa membawa operasi keluar folder; file maksimal 50 MB, upload ditulis ke
+  file sementara lalu di-rename (ukuran harus sama dengan `Content-Length`).
+  Endpoint butuh izin `project:update` dan dicatat di audit log.
 - `arvedeploy-github apply` hanya menyimpan GitHub App yang baru dibuat dari
   tombol "Hubungkan GitHub": semua nilai dicek ketat (tanpa kutip/spasi/baris
   baru), private key diverifikasi dengan `openssl`, dan helper menolak bila

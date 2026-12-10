@@ -94,9 +94,26 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
   }
 
   return (
-    <div style={{ maxWidth: 400, margin: '10vh auto' }} className="card">
-      <h2 style={{ marginTop: 0 }}>Masuk ke ARVEDEPLOY</h2>
-      {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
+    <div className="login-wrap">
+      <section className="login-side">
+        <div className="brand" style={{ padding: 0 }}>
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 12.5 8 3l6 9.5" /><path d="M5 12.5h6" />
+            </svg>
+          </span>
+          ARVEDEPLOY
+        </div>
+        <div>
+          <h2>Push ke GitHub, situs langsung terbarui.</h2>
+          <p>Build, health check, dan pindah trafik tanpa downtime di server Anda sendiri. Versi lama tetap jalan sampai versi baru siap.</p>
+        </div>
+        <p className="small" style={{ color: '#7f909f' }}>Next.js · Laravel · WordPress · Go · Static</p>
+      </section>
+      <section className="login-form">
+      <div style={{ maxWidth: 340, width: '100%', margin: '0 auto' }}>
+      <h2>Masuk</h2>
+      {error && <div className="card alert" role="alert">{error}</div>}
 
       {device ? (
         <div style={{ textAlign: 'center' }}>
@@ -121,23 +138,25 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
                 <a className="button github" href="/api/v1/auth/github/login">Masuk dengan GitHub</a>
               )}
               {providers?.github.device && (
-                <button className={providers.github.web ? 'nav-btn bordered' : 'button github'} onClick={() => void startDevice()}>
+                <button className={providers.github.web ? 'nav-btn bordered' : 'button github'} style={{ width: '100%' }} onClick={() => void startDevice()}>
                   Masuk dengan kode perangkat GitHub
                 </button>
               )}
             </div>
           )}
           {githubEnabled && !showPassword ? (
-            <button className="nav-btn" onClick={() => setShowPassword(true)}>Masuk dengan email &amp; password</button>
+            <button className="nav-btn" style={{ width: '100%' }} onClick={() => setShowPassword(true)}>Masuk dengan email dan password</button>
           ) : (
             <form onSubmit={passwordLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-              <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <label className="field">Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+              <label className="field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
               <button className="primary" type="submit">Masuk</button>
             </form>
           )}
         </>
       )}
+      </div>
+      </section>
     </div>
   );
 }

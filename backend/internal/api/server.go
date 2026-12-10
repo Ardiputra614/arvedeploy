@@ -54,6 +54,8 @@ type Server struct {
 	// ApplyGitHubApp stores a GitHub App created from the dashboard and
 	// restarts the services; nil uses the root helper arvedeploy-github.
 	ApplyGitHubApp func(ctx context.Context, input []byte) error
+	// Files runs the file-manager helper; nil uses "sudo arvedeploy-api files".
+	Files FilesRunner
 }
 
 // TrafficSwitcher applies the runtime-side traffic change for a release. It is
@@ -201,6 +203,15 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/v1/toolchains", s.requireAuth(s.handleListToolchains))
 	mux.HandleFunc("POST /api/v1/toolchains/{name}/install", s.requireAuth(s.handleInstallToolchain))
 	mux.HandleFunc("GET /api/v1/projects/{id}/health", s.requireAuth(s.handleProjectHealth))
+	mux.HandleFunc("POST /api/v1/projects/{id}/restart", s.requireAuth(s.handleProjectControl("restart")))
+	mux.HandleFunc("POST /api/v1/projects/{id}/stop", s.requireAuth(s.handleProjectControl("stop")))
+	mux.HandleFunc("POST /api/v1/projects/{id}/start", s.requireAuth(s.handleProjectControl("start")))
+	mux.HandleFunc("GET /api/v1/projects/{id}/files", s.requireAuth(s.handleListFiles))
+	mux.HandleFunc("GET /api/v1/projects/{id}/files/content", s.requireAuth(s.handleReadFile))
+	mux.HandleFunc("PUT /api/v1/projects/{id}/files/content", s.requireAuth(s.handleWriteFile))
+	mux.HandleFunc("POST /api/v1/projects/{id}/files/mkdir", s.requireAuth(s.handleFileOp("mkdir")))
+	mux.HandleFunc("POST /api/v1/projects/{id}/files/rename", s.requireAuth(s.handleFileOp("rename")))
+	mux.HandleFunc("DELETE /api/v1/projects/{id}/files", s.requireAuth(s.handleFileOp("delete")))
 	mux.HandleFunc("GET /api/v1/notifications", s.requireAuth(s.handleNotifications))
 
 	mux.HandleFunc("POST /api/v1/webhooks/github", s.handleGitHubWebhook)

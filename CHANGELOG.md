@@ -6,6 +6,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- **Tampilan panel baru**: sidebar dengan daftar project, halaman project
+  bertab (Ringkasan dengan riwayat rilis, Deployment, Log, Domain,
+  Environment, File), halaman login baru, dan layout ponsel.
+- **Restart / Stop / Jalankan** aplikasi dari halaman project
+  (`POST /api/v1/projects/{id}/restart|stop|start`, preset native).
+- **File manager** untuk data permanen project
+  (`/var/lib/arvedeploy/apps/<key>`): lihat, unggah, edit teks, unduh, ganti
+  nama, hapus. Dijalankan sebagai root lewat `arvedeploy-api files` dengan
+  openat/`O_NOFOLLOW` sehingga symlink tidak bisa keluar dari folder project.
 - **Hubungkan GitHub sekali klik** (GitHub App manifest, seperti Dokploy):
   tombol di Settings membuat GitHub App di GitHub, server menyimpan
   kredensialnya lewat helper root `arvedeploy-github` dan me-restart layanan.
