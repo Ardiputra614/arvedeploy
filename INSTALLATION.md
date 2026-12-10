@@ -96,5 +96,5 @@ Lalu di panel:
   [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 - Uninstall: `arvedeploy uninstall` mempertahankan database, release, data
   aplikasi, backup, dan toolchain; `arvedeploy uninstall --purge-data` ikut
-  menghapus data dan toolchain Go/Node.js/PHP. MariaDB dan database PostgreSQL
-  tidak dihapus otomatis.
+  menghapus data, database `arvedeploy`, dan toolchain Go/Node.js/PHP. MariaDB
+  dan server PostgreSQL tidak dihapus.

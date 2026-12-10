@@ -876,6 +876,20 @@ for _ in $(seq 1 30); do
   if [[ "${n}" =~ ^[1-9][0-9]*$ ]]; then owner_exists=true; break; fi
   sleep 1
 done
+# A fresh install on a server whose PostgreSQL database survived an earlier
+# uninstall finds the old accounts, so the API does not create the owner. Put
+# the password chosen in this install on that account instead of showing one
+# that does not work.
+if [[ "${FRESH_INSTALL}" == true && "${owner_exists}" == true && -n "${ADMIN_PASSWORD}" ]]; then
+  if ARVEDEPLOY_PANEL_NEW_PASSWORD="${ADMIN_PASSWORD}" \
+      /usr/local/sbin/arvedeploy-panel password "${ADMIN_EMAIL}" >/dev/null 2>&1; then
+    SUMMARY_NOTE="(applied to the existing account ${ADMIN_EMAIL})"
+  else
+    SUMMARY_PASSWORD=""
+    SUMMARY_NOTE=""
+    log "Warning: accounts from an earlier install exist and ${ADMIN_EMAIL} is not one of them; log in with the old account or run: arvedeploy password EMAIL"
+  fi
+fi
 if [[ "${owner_exists}" == true ]] && grep -q '^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=' /etc/arvedeploy/arvedeploy.env; then
   sed -i '/^ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD=/d' /etc/arvedeploy/arvedeploy.env
 fi

@@ -222,7 +222,7 @@ Data, project, dan aplikasi yang berjalan tidak tersentuh; hanya panel/API yang 
 
 ```bash
 arvedeploy uninstall                 # hapus layanan; data dipertahankan
-arvedeploy uninstall --purge-data    # hapus juga data di /etc, /var/lib, /var/cache, /var/log
+arvedeploy uninstall --purge-data    # hapus juga data, database arvedeploy, dan toolchain
 # dari folder repo juga bisa: sudo ./scripts/uninstall.sh [--purge-data]
 ```
 

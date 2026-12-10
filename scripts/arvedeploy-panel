@@ -242,8 +242,11 @@ set_password() {
   [[ -x "${API_BIN}" ]] || fail "${API_BIN} not found; re-run install.sh"
   [[ -n "${email}" ]] || email="$(owner_email)"
   [[ -n "${email}" ]] || fail "no owner account found"
+  # The installer passes the password it asked for through the environment.
+  if [[ -n "${ARVEDEPLOY_PANEL_NEW_PASSWORD:-}" ]]; then
+    pw="${ARVEDEPLOY_PANEL_NEW_PASSWORD}"
   # -r /dev/tty can be true without a controlling terminal; try to open it.
-  if ( exec </dev/tty ) 2>/dev/null; then
+  elif ( exec </dev/tty ) 2>/dev/null; then
     read -r -s -p "Password baru untuk ${email} (min 12 karakter, Enter = buat otomatis): " pw < /dev/tty || true
     echo > /dev/tty
     if [[ -n "${pw}" ]]; then

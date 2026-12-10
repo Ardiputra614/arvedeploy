@@ -101,8 +101,16 @@ if [[ "${PURGE_DATA}" == "true" ]]; then
     while IFS=: read -r group _; do
       [[ "${group}" == arvedeploy-app-* ]] && groupdel "${group}" 2>/dev/null || true
     done < <(getent group | grep -E '^arvedeploy-app-')
-    echo "Data directories, toolchains and per-project runtime groups removed."
-    echo "Not removed: the PostgreSQL database 'arvedeploy' and MariaDB (packages and arv_* databases);"
+    # Accounts, projects and secrets live in PostgreSQL. Secrets are encrypted
+    # with the key that was in /etc/arvedeploy, so the database is useless now.
+    if command -v psql >/dev/null 2>&1 && id postgres >/dev/null 2>&1; then
+      runuser -u postgres -- psql -X -q -c 'DROP DATABASE IF EXISTS arvedeploy' >/dev/null 2>&1 \
+        && runuser -u postgres -- psql -X -q -c 'DROP ROLE IF EXISTS arvedeploy' >/dev/null 2>&1 \
+        && echo "PostgreSQL database and role 'arvedeploy' removed." \
+        || echo "Warning: could not remove the PostgreSQL database 'arvedeploy'; remove it with: sudo -u postgres dropdb arvedeploy" >&2
+    fi
+    echo "Data directories, toolchains, database and per-project runtime groups removed."
+    echo "Not removed: MariaDB (packages and arv_* databases) and the PostgreSQL server itself;"
     echo "remove them yourself if nothing else on this server uses them."
   else
     echo "Aborted data deletion."
