@@ -131,7 +131,7 @@ render() {
         print "    }"
         next
       }
-      /^    location \/ \{/ || /^    location \/api\/ \{/ || /^    location ~ \^\/api\/v1\/deployments\// {
+      /^    location \/ \{/ || /^    location \/api\/ \{/ || /^    location ~ \^\/api\/v1\/deployments\// || /^    location ~ \^\/api\/v1\/projects\// {
         print
         print "        if ($cookie_arvedeploy_entry != \"" secret "\") { return 404; }"
         next
@@ -139,7 +139,7 @@ render() {
       { print }
     ' "${TEMPLATE}" > "${tmp}"
     grep -q "listen ${PORT};" "${tmp}" || fail "template did not render (listen)"
-    [[ "$(grep -c 'cookie_arvedeploy_entry !=' "${tmp}")" -eq 3 ]] || fail "template did not render (gates)"
+    [[ "$(grep -c 'cookie_arvedeploy_entry !=' "${tmp}")" -eq 4 ]] || fail "template did not render (gates)"
     rm -f "${MAP}"
     # Port 80 keeps serving app domains and ACME challenges; anything else
     # (the bare IP, unknown names) gets no answer instead of the panel.

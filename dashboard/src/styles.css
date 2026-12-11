@@ -306,3 +306,7 @@ a.muted:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Project terminal */
+.terminal-box { height: min(62vh, 560px); margin: 12px 20px 20px; padding: 8px; background: #16212c; border-radius: var(--radius-sm); overflow: hidden; }
+.terminal-box .xterm { height: 100%; }

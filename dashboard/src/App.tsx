@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   setCsrfToken,
@@ -28,17 +28,20 @@ import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
 import HttpsSettingsCard from './HttpsSettings';
+// The terminal (xterm.js) is loaded only when its tab is opened.
+const ProjectTerminal = lazy(() => import('./Terminal'));
 
 type Page = 'projects' | 'project' | 'monitoring' | 'toolchains' | 'settings';
-type Tab = 'overview' | 'deployments' | 'logs' | 'domains' | 'environment' | 'files';
+type Tab = 'overview' | 'deployments' | 'logs' | 'domains' | 'environment' | 'files' | 'terminal';
 
-const TABS: { id: Tab; label: string; native?: boolean }[] = [
+const TABS: { id: Tab; label: string; native?: boolean; owner?: boolean }[] = [
   { id: 'overview', label: 'Ringkasan' },
   { id: 'deployments', label: 'Deployment' },
   { id: 'logs', label: 'Log' },
   { id: 'domains', label: 'Domain' },
   { id: 'environment', label: 'Environment' },
   { id: 'files', label: 'File', native: true },
+  { id: 'terminal', label: 'Terminal', native: true, owner: true },
 ];
 
 const STATUS_LABEL: Record<string, string> = {
@@ -325,6 +328,8 @@ export default function App() {
   const canManageGitHub = ghApp !== null;
   const appMode = !!ghApp?.configured;
   const isNative = !!selectedProject && NATIVE_PRESETS.includes(selectedProject.preset);
+  // Only the server owner may open a terminal (the API checks this too).
+  const isServerOwner = !!httpsSettings?.can_manage;
   const liveRelease = deployments.find((d) => d.status === 'SUCCESS')?.release_id;
   const selectedURL = projectURL(domains);
 
@@ -513,7 +518,7 @@ export default function App() {
               {selectedURL && <a href={selectedURL} target="_blank" rel="noreferrer">{selectedURL.replace(/^https?:\/\//, '')}</a>}
             </div>
             <div className="tabs" role="tablist">
-              {TABS.filter((t) => !t.native || isNative).map((t) => (
+              {TABS.filter((t) => (!t.native || isNative) && (!t.owner || isServerOwner)).map((t) => (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
                   {t.label}
                 </button>
@@ -734,6 +739,11 @@ export default function App() {
             )}
 
             {tab === 'files' && isNative && <FileManager projectId={selectedProjectId} confirm={confirm} />}
+            {tab === 'terminal' && isNative && isServerOwner && (
+              <Suspense fallback={<div className="card muted">Memuat terminal…</div>}>
+                <ProjectTerminal key={selectedProjectId} projectId={selectedProjectId} />
+              </Suspense>
+            )}
           </>
         )}
 

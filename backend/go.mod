@@ -2,7 +2,11 @@ module github.com/arvedeploy/arvedeploy
 
 go 1.22
 
-require github.com/jackc/pgx/v5 v5.5.5
+require (
+	github.com/creack/pty v1.1.24
+	github.com/gorilla/websocket v1.5.3
+	github.com/jackc/pgx/v5 v5.5.5
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

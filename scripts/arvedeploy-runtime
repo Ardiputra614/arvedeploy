@@ -4,7 +4,8 @@
 # The worker runs as the unprivileged `arvedeploy` user and invokes this helper
 # through sudo. Every argument is validated; the helper can only start/stop a
 # transient systemd unit for an executable inside the ARVEDEPLOY releases tree,
-# running as `arvedeploy-apps` with sandboxing and cgroup resource limits.
+# running as `arvedeploy-apps` with sandboxing and cgroup resource limits, or
+# open an interactive shell with that same identity and sandbox (`shell`).
 set -eu
 
 SYSTEMD_RUN="${ARVEDEPLOY_SYSTEMD_RUN:-/usr/bin/systemd-run}"
@@ -28,6 +29,26 @@ validate_unit() {
     *) fail "invalid unit name prefix" ;;
   esac
   [ "${#1}" -le 120 ] || fail "unit name is too long"
+}
+
+# validate_any_unit accepts app units and terminal units (stop/active).
+validate_any_unit() {
+  case "$1" in
+    ''|*[!a-z0-9-]*) fail "invalid unit name" ;;
+  esac
+  case "$1" in
+    arvedeploy-app-*|arvedeploy-term-*) ;;
+    *) fail "invalid unit name prefix" ;;
+  esac
+  [ "${#1}" -le 120 ] || fail "unit name is too long"
+}
+
+validate_term_unit() {
+  validate_any_unit "$1"
+  case "$1" in
+    arvedeploy-term-*) ;;
+    *) fail "invalid terminal unit name prefix" ;;
+  esac
 }
 
 canonical_release_dir() {
@@ -238,15 +259,85 @@ case "${command}" in
       --setenv=PORT="$4" \
       -- "${entry}"
     ;;
+  shell)
+    # Interactive shell for one project, opened from the dashboard terminal.
+    # It runs exactly like the app: a DynamicUser in the project's group, in
+    # the release directory (read-only), with the project's environment and
+    # the same sandbox and resource limits. Never root, never sudo.
+    [ "$#" -eq 3 ] || fail "usage: shell <unit> <release-dir> <env-file>"
+    unit="$1"
+    validate_term_unit "${unit}"
+    RELEASE_DIR="$(canonical_release_dir "$2")"
+    rel="${RELEASE_DIR#"${RELEASES_ROOT}"/}"
+    case "${rel}" in
+      */releases/*) ;;
+      *) fail "not a release directory" ;;
+    esac
+    case "${rel#*/releases/}" in
+      ''|*/*) fail "not a release directory" ;;
+    esac
+    env_file="$(validate_env_file "$3")"
+
+    APP_KEY="$(app_key "$(project_id_from_release)")"
+    APP_GROUP="arvedeploy-app-${APP_KEY}"
+    STATE_DIR="/var/lib/arvedeploy/apps/${APP_KEY}"
+    CACHE_DIR="/var/cache/arvedeploy/apps/${APP_KEY}"
+    if [ "$(id -u)" -eq 0 ]; then
+      # The group and directories are created when the app first starts.
+      getent group "${APP_GROUP}" >/dev/null 2>&1 \
+        || fail "the app has not been started yet; start it once, then open the terminal"
+      [ -d "${STATE_DIR}" ] && [ -d "${CACHE_DIR}" ] \
+        || fail "the app has not been started yet; start it once, then open the terminal"
+    fi
+    shell_bin=/bin/bash
+    [ -x "${shell_bin}" ] || shell_bin=/bin/sh
+
+    exec "${SYSTEMD_RUN}" \
+      --unit="${unit}" \
+      --pty \
+      --quiet \
+      --collect \
+      --property=DynamicUser=yes \
+      --property=SupplementaryGroups="${APP_GROUP}" \
+      --property=WorkingDirectory="${RELEASE_DIR}" \
+      --property=EnvironmentFile="${env_file}" \
+      --property=NoNewPrivileges=yes \
+      --property=ProtectSystem=strict \
+      --property=ProtectHome=yes \
+      --property=PrivateTmp=yes \
+      --property=ProtectKernelTunables=yes \
+      --property=ProtectKernelModules=yes \
+      --property=ProtectControlGroups=yes \
+      --property=RestrictSUIDSGID=yes \
+      --property=CapabilityBoundingSet= \
+      --property=RestrictNamespaces=yes \
+      --property=PrivateDevices=yes \
+      --property=PrivateIPC=yes \
+      --property=RemoveIPC=yes \
+      --property=LockPersonality=yes \
+      --property=RestrictRealtime=yes \
+      --property="RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
+      --property=UMask=0007 \
+      --property=ReadOnlyPaths="${RELEASE_DIR}" \
+      --property=ReadWritePaths="${STATE_DIR} ${CACHE_DIR}" \
+      --property=MemoryMax="${MEMORY_MAX}" \
+      --property=CPUQuota="${CPU_QUOTA}" \
+      --property=TasksMax="${TASKS_MAX}" \
+      --property=RuntimeMaxSec=1h \
+      --setenv=HOME="${STATE_DIR}" \
+      --setenv=XDG_CACHE_HOME="${CACHE_DIR}" \
+      --setenv=TERM=xterm-256color \
+      -- "${shell_bin}" -l
+    ;;
   stop)
     [ "$#" -eq 1 ] || fail "usage: stop <unit>"
-    validate_unit "$1"
+    validate_any_unit "$1"
     "${SYSTEMCTL}" stop "$1" >/dev/null 2>&1 || true
     "${SYSTEMCTL}" reset-failed "$1" >/dev/null 2>&1 || true
     ;;
   active)
     [ "$#" -eq 1 ] || fail "usage: active <unit>"
-    validate_unit "$1"
+    validate_any_unit "$1"
     "${SYSTEMCTL}" is-active --quiet "$1"
     ;;
   *)

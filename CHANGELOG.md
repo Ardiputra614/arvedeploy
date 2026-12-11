@@ -6,6 +6,19 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- Tab **Terminal** di halaman proyek (aplikasi native, hanya owner server).
+  Shell berjalan sebagai user aplikasi proyek itu (DynamicUser di grup
+  proyeknya, sandbox dan batas memori yang sama dengan aplikasinya), di
+  folder rilis aktif yang hanya bisa dibaca, dengan environment proyek.
+  Tanpa root dan tanpa sudo. Koneksi lewat WebSocket dengan cek origin;
+  terminal ditutup setelah 10 menit tanpa ketikan, setelah 30 menit, dan
+  saat logout. Setiap sesi tercatat di audit log (`terminal.open`,
+  `terminal.close`), tanpa merekam ketikan. Satu terminal terbuka sekaligus
+  per server (sesuai docs/SECURITY.md).
+  Perlu `sudo arvedeploy update` agar izin sudo helper dan config nginx
+  ikut diperbarui.
+
+### Added (2026-12)
 - Email Let's Encrypt bisa diisi dari dashboard di **Pengaturan > HTTPS**
   (hanya owner server). API dan worker membacanya setiap kali meminta
   sertifikat, jadi tidak perlu edit file env atau restart. Bila
