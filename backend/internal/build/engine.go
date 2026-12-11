@@ -190,6 +190,7 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 	defer cleanup()
 
 	logBuf := newHeadTail(MaxLogBytes)
+	ReportPhase(ctx, models.PhaseCheckout)
 	checkoutLog, err := e.Runner.Checkout(ctx, workspace, url, commitSHA, tokenFile)
 	logBuf.WriteString(checkoutLog)
 	if err != nil {
@@ -218,6 +219,7 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 		}
 		spec.GoVersion, spec.NodeVersion, spec.PHPVersion = choice.Go, choice.Node, choice.PHP
 	}
+	ReportPhase(ctx, models.PhaseBuild)
 	buildLog, err := e.Runner.Build(ctx, workspace, spec)
 	logBuf.WriteString(buildLog)
 	if err != nil {

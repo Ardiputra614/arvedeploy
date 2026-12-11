@@ -13,6 +13,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
 
 ### Added (2026-12)
+- **Progres deploy langsung di dashboard.** Deploy yang sedang berjalan atau
+  antre tampil di daftar project (tahap saat ini dan bilah kecil) dan di
+  halaman project (urutan tahap Antre → Persiapan → Clone → Build → Siapkan
+  rilis → Health check → Pindah traffic → Verifikasi, pemicu git push atau
+  manual, commit beserta judulnya, dan lama berjalan), ter-update sendiri
+  tanpa refresh. Setelah selesai, hasilnya (berhasil, atau gagal di tahap
+  mana beserta pesannya) tetap terlihat 10 menit. Deploy manual kini
+  mencatat commit yang benar-benar di-build. Endpoint baru
+  `GET /api/v1/deployments/latest`; migrasi 011 menambah kolom `phase` dan
+  `commit_message`. Jalankan `sudo arvedeploy update`.
 - **Versi Go, Node.js, dan PHP per proyek.** Go mengikuti baris `toolchain`
   atau `go` di `go.mod`, Node.js mengikuti `.nvmrc`, `.node-version`, atau
   `engines.node` di `package.json`, dan semuanya bisa diatur manual di

@@ -78,6 +78,10 @@ type Store interface {
 	GetDeploymentByDeliveryID(ctx context.Context, projectID, deliveryID string) (*models.Deployment, error)
 	ListDeployments(ctx context.Context, projectID string) ([]models.Deployment, error)
 	UpdateDeployment(ctx context.Context, d *models.Deployment) error
+	// SetDeploymentPhase records the step a running deployment is on.
+	SetDeploymentPhase(ctx context.Context, id, phase string) error
+	// LatestDeployments returns the newest deployment of every project.
+	LatestDeployments(ctx context.Context) ([]models.Deployment, error)
 	AppendDeploymentLog(ctx context.Context, log *models.DeploymentLog) error
 	ListDeploymentLogs(ctx context.Context, deploymentID string, afterSeq int64) ([]models.DeploymentLog, error)
 

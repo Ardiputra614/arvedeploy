@@ -29,6 +29,7 @@ import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
 import HttpsSettingsCard from './HttpsSettings';
 import DeleteProject from './DeleteProject';
+import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, shortSHA, stepLabel, triggerLabel } from './DeployProgress';
 // The terminal (xterm.js) is loaded only when its tab is opened.
 const ProjectTerminal = lazy(() => import('./Terminal'));
 
@@ -47,6 +48,7 @@ const TABS: { id: Tab; label: string; native?: boolean; owner?: boolean }[] = [
 
 const STATUS_LABEL: Record<string, string> = {
   SUCCESS: 'Berhasil', FAILED: 'Gagal', QUEUED: 'Antre', BUILDING: 'Build', DEPLOYING: 'Deploy',
+  VALIDATING: 'Persiapan', STARTING: 'Deploy', HEALTH_CHECK: 'Health check', SWITCHING: 'Pindah traffic', VERIFYING: 'Verifikasi',
   CANCELLED: 'Dibatalkan', SUPERSEDED: 'Dilewati', ROLLED_BACK: 'Di-rollback',
   active: 'Aktif', paused: 'Berhenti', degraded: 'Bermasalah', created: 'Baru', ready: 'Siap', deploying: 'Deploy',
 };
@@ -122,6 +124,9 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [projDeployments, setProjDeployments] = useState<Record<string, Deployment[]>>({});
   const [projDomains, setProjDomains] = useState<Record<string, Domain[]>>({});
+  // Newest deployment of each project, polled cheaply for live progress.
+  const [latestDeps, setLatestDeps] = useState<Record<string, Deployment>>({});
+  const [dismissedDeploys, setDismissedDeploys] = useState<string[]>([]);
   const [envVars, setEnvVars] = useState<EnvVar[]>([]);
   const [serverStats, setServerStats] = useState<ServerMonitoring | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -235,16 +240,53 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Refresh while any deployment is still running, like a live build view.
-  const anyRunning = useMemo(
-    () => Object.values(projDeployments).some((list) => list.some((d) => !TERMINAL_STATUSES.includes(d.status))),
-    [projDeployments],
-  );
+  // The newest deployment of a project: the polled one, unless the full
+  // list already holds a newer deployment.
+  const latestFor = useCallback((projectId: string): Deployment | undefined => {
+    const polled = latestDeps[projectId];
+    const listed = projDeployments[projectId]?.[0];
+    if (!polled) return listed;
+    if (!listed || listed.id === polled.id) return polled;
+    return new Date(listed.started_at) > new Date(polled.started_at) ? listed : polled;
+  }, [latestDeps, projDeployments]);
+
+  // Live progress: poll the newest deployment of every project (one small
+  // query), quickly while something runs. When a deployment starts or its
+  // status changes, reload the rest of the page data too.
+  const latestRef = useRef<Record<string, Deployment> | null>(null);
+  const pollLatest = useCallback(async () => {
+    if (document.hidden) return;
+    try {
+      const res = await apiFetch<{ deployments: Deployment[] | null }>('/api/v1/deployments/latest');
+      const next: Record<string, Deployment> = {};
+      for (const d of res.deployments || []) next[d.project_id] = d;
+      const prev = latestRef.current;
+      latestRef.current = next;
+      setLatestDeps(next);
+      if (prev && Object.values(next).some((d) => prev[d.project_id]?.id !== d.id || prev[d.project_id]?.status !== d.status)) {
+        void loadDashboardData();
+      }
+    } catch {
+      // Logged out or the API is restarting; the next poll tries again.
+    }
+  }, [loadDashboardData]);
+  const anyRunning = useMemo(() => projects.some((p) => isRunning(latestFor(p.id))), [projects, latestFor]);
   useEffect(() => {
     if (!user) return;
-    const t = window.setInterval(() => void loadDashboardData(), anyRunning ? 4000 : 30000);
+    void pollLatest();
+    const t = window.setInterval(() => void pollLatest(), anyRunning ? 2500 : 8000);
+    const onVisible = () => { if (!document.hidden) void pollLatest(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user, anyRunning, pollLatest]);
+  useEffect(() => {
+    if (!user) return;
+    const t = window.setInterval(() => void loadDashboardData(), 30000);
     return () => window.clearInterval(t);
-  }, [user, anyRunning, loadDashboardData]);
+  }, [user, loadDashboardData]);
 
   const streamId = logDeploymentId || deployments[0]?.id || '';
   useEffect(() => {
@@ -333,9 +375,10 @@ export default function App() {
   const isServerOwner = !!httpsSettings?.can_manage;
   const liveRelease = deployments.find((d) => d.status === 'SUCCESS')?.release_id;
   const selectedURL = projectURL(domains);
+  const selectedLatest = selectedProject ? latestFor(selectedProject.id) : undefined;
 
   const projectStatus = (p: Project) => {
-    const latest = projDeployments[p.id]?.[0];
+    const latest = latestFor(p.id);
     if (p.status === 'paused') return 'paused';
     if (latest && !TERMINAL_STATUSES.includes(latest.status)) return latest.status;
     if (latest?.status === 'FAILED') return 'FAILED';
@@ -377,7 +420,7 @@ export default function App() {
             className={`side-link side-project ${page === 'project' && p.id === selectedProjectId ? 'active' : ''}`}
             onClick={() => openProject(p.id)}
           >
-            <span className={`side-dot ${dotClass(projectStatus(p))}`} />
+            <span className={`side-dot ${dotClass(projectStatus(p))} ${isRunning(latestFor(p.id)) ? 'pulse' : ''}`} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
           </button>
         ))}
@@ -425,7 +468,7 @@ export default function App() {
                   </thead>
                   <tbody>
                     {projects.map((p) => {
-                      const latest = projDeployments[p.id]?.[0];
+                      const latest = latestFor(p.id);
                       const url = projectURL(projDomains[p.id]);
                       const st = projectStatus(p);
                       return (
@@ -434,14 +477,24 @@ export default function App() {
                             <div className="project-name">{p.name}</div>
                             <div className="project-sub">{presetLabel(p.preset)}{p.repo_full_name ? ` · ${p.repo_full_name}` : ''}</div>
                           </td>
-                          <td><span className={`badge ${dotClass(st)}`}>{statusText(st)}</span></td>
+                          <td>
+                            {isRunning(latest) && latest ? <DeployPill deployment={latest} /> : <span className={`badge ${dotClass(st)}`}>{statusText(st)}</span>}
+                          </td>
                           <td className="hide-sm">
                             {url ? (
                               <a href={url} target="_blank" rel="noreferrer" className="link" onClick={(e) => e.stopPropagation()}>{url.replace(/^https?:\/\//, '')}</a>
                             ) : <span className="faint">Belum ada domain</span>}
                           </td>
                           <td className="hide-sm muted small">
-                            {latest ? <><code>{latest.commit_sha.slice(0, 7)}</code> {timeAgo(latest.started_at)}</> : '—'}
+                            {latest ? (
+                              <>
+                                <code>{shortSHA(latest.commit_sha)}</code>{' '}
+                                {isRunning(latest)
+                                  ? <>{triggerLabel(latest.trigger_type)} · berjalan</>
+                                  : <>{statusText(latest.status).toLowerCase()} {timeAgo(latest.finished_at || latest.started_at)}</>}
+                                {latest.commit_message && <div className="faint" style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{latest.commit_message}</div>}
+                              </>
+                            ) : '—'}
                           </td>
                           <td className="actions">
                             {p.repo_full_name && (
@@ -502,9 +555,6 @@ export default function App() {
                     {controlBusy === 'start' ? 'Menjalankan…' : 'Jalankan'}
                   </button>
                 )}
-                {deployments[0] && !TERMINAL_STATUSES.includes(deployments[0].status) && (
-                  <button className="danger" onClick={() => stopDeployment(deployments[0])}>Stop deploy</button>
-                )}
                 {selectedProject.repo_full_name && (
                   <button className="primary" onClick={() => void redeploy(selectedProject.id)}>Deploy ulang</button>
                 )}
@@ -519,6 +569,15 @@ export default function App() {
               )}
               {selectedURL && <a href={selectedURL} target="_blank" rel="noreferrer">{selectedURL.replace(/^https?:\/\//, '')}</a>}
             </div>
+            {selectedLatest && (isRunning(selectedLatest) || (isRecentlyFinished(selectedLatest) && !dismissedDeploys.includes(selectedLatest.id))) && (
+              <DeployProgress
+                deployment={selectedLatest}
+                repo={selectedProject.repo_full_name}
+                onLogs={() => { setLogDeploymentId(selectedLatest.id); setTab('logs'); }}
+                onStop={() => stopDeployment(selectedLatest)}
+                onDismiss={() => setDismissedDeploys((ids) => [...ids, selectedLatest.id])}
+              />
+            )}
             <div className="tabs" role="tablist">
               {TABS.filter((t) => (!t.native || isNative) && (!t.owner || isServerOwner)).map((t) => (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
@@ -587,10 +646,11 @@ export default function App() {
                             <a className="link" href={`https://github.com/${selectedProject.repo_full_name}/commit/${d.commit_sha}`} target="_blank" rel="noreferrer"><code>{d.commit_sha.slice(0, 7)}</code></a>
                           ) : <code>{d.commit_sha.slice(0, 8)}</code>}
                           {d.release_id && d.release_id === liveRelease && <span className="badge ok" style={{ marginLeft: 8 }}>aktif</span>}
+                          {d.commit_message && <div className="muted small">{d.commit_message}</div>}
                         </td>
-                        <td>{d.trigger_type === 'github_webhook' ? 'git push' : d.trigger_type === 'manual' ? 'manual' : d.trigger_type}</td>
+                        <td>{triggerLabel(d.trigger_type)}</td>
                         <td>
-                          <span className={`badge ${statusBadge(d.status)}`}>{statusText(d.status)}</span>
+                          <span className={`badge ${statusBadge(d.status)}`}>{isRunning(d) && d.status !== 'QUEUED' ? stepLabel(d) : statusText(d.status)}</span>
                           {d.error_message && <div className="muted small" style={{ marginTop: 4 }}>{d.error_message}</div>}
                         </td>
                         <td className="muted small hide-sm">{timeAgo(d.started_at)}</td>
