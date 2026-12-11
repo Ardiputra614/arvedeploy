@@ -59,6 +59,7 @@ type TerminalRegistry struct {
 type terminalSession struct {
 	userID    string
 	tokenHash string
+	projectID string
 	stop      func(reason string)
 }
 
@@ -96,6 +97,21 @@ func (tr *TerminalRegistry) CloseSession(tokenHash, reason string) {
 	var hits []*terminalSession
 	for s := range tr.sessions {
 		if s.tokenHash == tokenHash {
+			hits = append(hits, s)
+		}
+	}
+	tr.mu.Unlock()
+	for _, s := range hits {
+		s.stop(reason)
+	}
+}
+
+// CloseProject closes every terminal opened on the given project.
+func (tr *TerminalRegistry) CloseProject(projectID, reason string) {
+	tr.mu.Lock()
+	var hits []*terminalSession
+	for s := range tr.sessions {
+		if s.projectID == projectID {
 			hits = append(hits, s)
 		}
 	}
@@ -245,7 +261,7 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	suffix, _ := crypto.RandomHex(6)
-	ts := &terminalSession{userID: actorID, tokenHash: tokenHash}
+	ts := &terminalSession{userID: actorID, tokenHash: tokenHash, projectID: proj.ID}
 	var (
 		stopOnce   sync.Once
 		stopReason string

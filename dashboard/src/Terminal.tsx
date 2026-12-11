@@ -14,6 +14,7 @@ const REASONS: Record<string, string> = {
   idle: 'Terminal ditutup karena 10 menit tidak dipakai.',
   max_duration: 'Terminal ditutup karena sudah terbuka 30 menit. Klik Buka lagi untuk lanjut.',
   logged_out: 'Terminal ditutup karena kamu logout.',
+  project_deleted: 'Terminal ditutup karena proyek dihapus.',
   disconnected: 'Koneksi terputus.',
 };
 

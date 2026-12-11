@@ -199,3 +199,23 @@ func (m *Manager) CreateDatabase(ctx context.Context, appKey string) (*DBCredent
 	}
 	return &c, nil
 }
+
+// DropDatabase deletes the project's MariaDB database and user. Used only
+// when a project is deleted together with its data.
+func (m *Manager) DropDatabase(ctx context.Context, appKey string) error {
+	bin := m.DBBin
+	if bin == "" {
+		bin = "/usr/local/sbin/arvedeploy-db"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	out, err := m.exec(ctx, bin, "drop", appKey)
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(msg, "not installed") || strings.Contains(msg, "not running") {
+			return ErrDatabaseServerMissing
+		}
+		return fmt.Errorf("drop database: %w: %s", err, msg)
+	}
+	return nil
+}

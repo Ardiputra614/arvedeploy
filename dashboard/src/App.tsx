@@ -28,6 +28,7 @@ import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
 import HttpsSettingsCard from './HttpsSettings';
+import DeleteProject from './DeleteProject';
 // The terminal (xterm.js) is loaded only when its tab is opened.
 const ProjectTerminal = lazy(() => import('./Terminal'));
 
@@ -555,6 +556,21 @@ export default function App() {
                   )}
                 </div>
                 <BuildSettings project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
+                {isServerOwner && (
+                  <DeleteProject
+                    key={selectedProject.id}
+                    project={selectedProject}
+                    onDeleted={async (warnings) => {
+                      const name = selectedProject.name;
+                      selectedRef.current = '';
+                      setSelectedProjectId('');
+                      setTab('overview');
+                      setPage('projects');
+                      setNotice(`Proyek ${name} dihapus.${warnings.length ? ` Catatan: ${warnings.join('; ')}.` : ''}`);
+                      await loadDashboardData();
+                    }}
+                  />
+                )}
               </div>
             )}
 

@@ -5,6 +5,8 @@
 #   arvedeploy-db create <app-key>   create (or reset the password of) the
 #                                    project's database and user; prints JSON
 #                                    credentials on stdout
+#   arvedeploy-db drop <app-key>     delete the project's database and user
+#                                    (when the project is deleted with its data)
 #
 # <app-key> is the project's runtime key (see arvedeploy-runtime app_key):
 # lowercase letters, digits and dashes, at most 16 characters. The database
@@ -60,10 +62,25 @@ SQL
     "${name}" "${name}" "${pw}"
 }
 
+drop() {
+  key="$1"
+  name="arv_$(printf '%s' "${key}" | tr '-' '_')"
+  bin="$(client)"
+  mariadb-admin --protocol=socket ping >/dev/null 2>&1 \
+    || mysqladmin --protocol=socket ping >/dev/null 2>&1 \
+    || fail "MariaDB is not running (systemctl start mariadb)"
+  "${bin}" --protocol=socket -u root <<SQL
+DROP DATABASE IF EXISTS \`${name}\`;
+DROP USER IF EXISTS '${name}'@'localhost';
+DROP USER IF EXISTS '${name}'@'127.0.0.1';
+FLUSH PRIVILEGES;
+SQL
+}
+
 command="${1:-}"
 case "${command}" in
-  create)
-    [ "$#" -eq 2 ] || fail "usage: create <app-key>"
+  create|drop)
+    [ "$#" -eq 2 ] || fail "usage: ${command} <app-key>"
     validate_key "$2"
     # The services run with ProtectSystem=strict and PrivateTmp; run in a
     # transient unit with the host's view, as the other helpers do.
@@ -71,12 +88,12 @@ case "${command}" in
       && [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
       exec systemd-run --quiet --wait --pipe --collect --service-type=oneshot \
         --unit="arvedeploy-db-$2-$$" --setenv=ARVEDEPLOY_DB_UNIT=1 \
-        -- "$(readlink -f "$0")" create "$2"
+        -- "$(readlink -f "$0")" "${command}" "$2"
     fi
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
-    create "$2"
+    "${command}" "$2"
     ;;
   *)
-    fail "usage: create <app-key>"
+    fail "usage: create|drop <app-key>"
     ;;
 esac

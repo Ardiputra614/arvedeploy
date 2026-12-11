@@ -190,6 +190,7 @@ Upload artifact manual (tar.gz) tetap tersedia untuk build di CI luar. Detail: [
 - Unduhan toolchain dan inti WordPress diverifikasi checksum.
 - Secret (env var, token GitHub, password database) dienkripsi dan tidak ditulis ke log.
 - Tab **Terminal** di halaman proyek hanya untuk owner server. Shell-nya berjalan sebagai user aplikasi proyek itu dengan sandbox yang sama (tanpa root/sudo), tutup otomatis setelah 10 menit diam, 30 menit, atau saat logout, dan setiap sesi masuk audit log.
+- **Hapus proyek** hanya untuk owner server, dengan mengetik nama proyek, dan tidak bisa saat deploy berjalan. Data aplikasi dan database proyek hanya dihapus bila opsi terpisahnya dicentang; sertifikat HTTPS tidak dihapus; audit log tetap disimpan.
 
 Detail: [docs/SECURITY.md](docs/SECURITY.md).
 

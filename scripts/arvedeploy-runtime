@@ -329,6 +329,30 @@ case "${command}" in
       --setenv=TERM=xterm-256color \
       -- "${shell_bin}" -l
     ;;
+  purge)
+    # Removes a deleted project's persistent data and cache, and its group.
+    # Only called when the owner explicitly asked to delete the app's data.
+    [ "$#" -eq 1 ] || fail "usage: purge <project-id>"
+    case "$1" in
+      ''|.|..|-*|*/*|*..*|*[!A-Za-z0-9_-]*) fail "invalid project id" ;;
+    esac
+    APP_KEY="$(app_key "$1")"
+    [ "${APP_KEY}" != "default" ] || fail "invalid project id"
+    APP_GROUP="arvedeploy-app-${APP_KEY}"
+    STATE_ROOT="${ARVEDEPLOY_STATE_ROOT:-/var/lib/arvedeploy/apps}"
+    CACHE_ROOT="${ARVEDEPLOY_CACHE_ROOT:-/var/cache/arvedeploy/apps}"
+    rm -rf -- "${STATE_ROOT:?}/${APP_KEY}" "${CACHE_ROOT:?}/${APP_KEY}"
+    if [ "$(id -u)" -eq 0 ] && getent group "${APP_GROUP}" >/dev/null 2>&1; then
+      # /etc is read-only in the services' namespace (see groupadd above).
+      if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+        systemd-run --quiet --wait --pipe --collect --service-type=oneshot \
+          --unit="arvedeploy-groupdel-${APP_KEY}-$$" -- /usr/sbin/groupdel "${APP_GROUP}" \
+          || echo "arvedeploy-runtime: could not remove group ${APP_GROUP}" >&2
+      else
+        groupdel "${APP_GROUP}" || echo "arvedeploy-runtime: could not remove group ${APP_GROUP}" >&2
+      fi
+    fi
+    ;;
   stop)
     [ "$#" -eq 1 ] || fail "usage: stop <unit>"
     validate_any_unit "$1"

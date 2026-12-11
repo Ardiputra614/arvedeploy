@@ -6,6 +6,21 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- **Hapus proyek** dari dashboard (tab Ringkasan, kartu "Hapus proyek"),
+  hanya owner server, dengan mengetik nama proyek untuk konfirmasi. Ditolak
+  selama ada deploy yang antre atau berjalan. ARVEDEPLOY menutup terminal
+  proyek itu, menghentikan semua proses aplikasinya, menghapus config nginx
+  tiap domain (nginx di-reload), lalu menghapus rilis, staging, log, dan
+  data proyek di database (domain, environment, deployment, akses per
+  proyek). Audit log tetap disimpan dan mencatat `project.delete`.
+  Data aplikasi (`/var/lib/arvedeploy/apps/<key>`, cache, dan database
+  MariaDB proyek) hanya dihapus bila opsi terpisah dicentang. Sertifikat
+  HTTPS tidak pernah dihapus. Endpoint: `DELETE /api/v1/projects/{id}`
+  dengan `{"confirm_name": "...", "delete_data": false}`.
+  Perlu `sudo arvedeploy update` agar izin sudo helper (`purge`, `drop`)
+  ikut diperbarui.
+
+### Added (2026-12)
 - Tab **Terminal** di halaman proyek (aplikasi native, hanya owner server).
   Shell berjalan sebagai user aplikasi proyek itu (DynamicUser di grup
   proyeknya, sandbox dan batas memori yang sama dengan aplikasinya), di
