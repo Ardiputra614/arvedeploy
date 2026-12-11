@@ -5,6 +5,27 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Changed (2026-12)
+- **Database hanya dibuat bila dipilih.** Saat membuat proyek ada pilihan
+  Database (Tidak ada / MariaDB / PostgreSQL), dan bisa juga dibuat nanti
+  di Environment → Database project. MariaDB tidak lagi dipasang otomatis
+  saat "Buat database" diklik; pasang dari menu Toolchain bila perlu.
+  Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
+
+### Added (2026-12)
+- **Database PostgreSQL per proyek** di server PostgreSQL yang sudah dipakai
+  ARVEDEPLOY. Tiap proyek mendapat database `arv_<key>` dan user sendiri
+  dengan password acak (tanpa hak superuser, tidak bisa membuka database
+  proyek lain atau database ARVEDEPLOY), lalu `DATABASE_URL` diisi di
+  Environment. `DATABASE_URL` yang sudah diisi sendiri tidak pernah ditimpa.
+  Hapus proyek dengan opsi data ikut menghapus database PostgreSQL ini,
+  tapi tidak menyentuh database yang ditunjuk `DATABASE_URL` milik sendiri.
+  Endpoint: `POST /api/v1/projects/{id}/database` dengan
+  `{"engine": "mariadb"|"postgres"}`. Perlu `sudo arvedeploy update` agar
+  izin sudo helper (`pg-create`, `pg-drop`) dan hak akses database
+  ARVEDEPLOY ikut diperbarui. `arvedeploy backup` dan `restore` ikut
+  mencadangkan dan memulihkan database PostgreSQL proyek beserta user-nya.
+
 ### Added (2026-12)
 - **Hapus proyek** dari dashboard (tab Ringkasan, kartu "Hapus proyek"),
   hanya owner server, dengan mengetik nama proyek untuk konfirmasi. Ditolak

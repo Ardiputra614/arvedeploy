@@ -111,7 +111,8 @@ if [[ "${PURGE_DATA}" == "true" ]]; then
         || echo "Warning: could not remove the PostgreSQL database 'arvedeploy'; remove it with: sudo -u postgres dropdb arvedeploy" >&2
     fi
     echo "Data directories, toolchains, database and per-project runtime groups removed."
-    echo "Not removed: MariaDB (packages and arv_* databases) and the PostgreSQL server itself;"
+    echo "Not removed: MariaDB (packages and arv_* databases), per-project PostgreSQL arv_* databases"
+    echo "and roles, and the PostgreSQL server itself;"
     echo "remove them yourself if nothing else on this server uses them."
   else
     echo "Aborted data deletion."

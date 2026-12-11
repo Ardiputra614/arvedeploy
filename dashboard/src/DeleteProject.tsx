@@ -71,7 +71,7 @@ export default function DeleteProject({ project, onDeleted }: Props) {
             />
             <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 14 }}>
               <input type="checkbox" checked={withData} onChange={(e) => setWithData(e.target.checked)} disabled={busy} style={{ marginTop: 3 }} />
-              <span>Hapus juga data aplikasi (folder data, cache, dan database MariaDB proyek). Tidak bisa dibatalkan.</span>
+              <span>Hapus juga data aplikasi (folder data, cache, dan database MariaDB atau PostgreSQL yang dibuat ARVEDEPLOY untuk proyek ini). Tidak bisa dibatalkan.</span>
             </label>
             <p className="muted small">Sertifikat HTTPS tidak ikut dihapus.</p>
             {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}

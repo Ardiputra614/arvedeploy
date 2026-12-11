@@ -138,7 +138,7 @@ Release baru berjalan berdampingan dengan release lama sampai health check lulus
 Preset yang belum didukung ditolak di boundary API agar tidak ada project yang
 dibuat lalu gagal jauh di worker. Endpoint tambahan: `GET /api/v1/toolchains`,
 `POST /api/v1/toolchains/{name}/install` (owner), `GET|POST
-/api/v1/projects/{id}/database` (database MariaDB per project).
+/api/v1/projects/{id}/database` (database MariaDB atau PostgreSQL per project, hanya bila diminta; body POST `{"engine": "mariadb"|"postgres"}`).
 
 ## 10. Resource controls
 - Cgroup/container memory, CPU, PID limit untuk container.

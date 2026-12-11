@@ -245,3 +245,40 @@ func TestDeleteProjectClosesItsTerminal(t *testing.T) {
 		t.Fatalf("terminal message = %v", msg)
 	}
 }
+
+func TestDeleteProjectWithPostgresData(t *testing.T) {
+	f := newDeleteFixture(t)
+	ctx := context.Background()
+	dsn := "postgres://arv_old1:x@127.0.0.1:5432/arv_old1?sslmode=disable"
+	ct, _ := crypto.EncryptAESGCM(f.srv.MasterKey, []byte(dsn))
+	_ = f.st.UpsertEnvVar(ctx, &models.EnvVar{ID: "e1", ProjectID: "proj_old1", Key: "DATABASE_URL", Scope: "runtime", Ciphertext: ct, UpdatedAt: time.Now().UTC()})
+	// Without the box ticked, the database stays.
+	if rec := f.del(t, "owner", "proj_old1", `{"confirm_name":"Toko Lama"}`); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("helper calls = %v", f.calls)
+	}
+
+	f = newDeleteFixture(t)
+	_ = f.st.UpsertEnvVar(ctx, &models.EnvVar{ID: "e1", ProjectID: "proj_old1", Key: "DATABASE_URL", Scope: "runtime", Ciphertext: ct, UpdatedAt: time.Now().UTC()})
+	if rec := f.del(t, "owner", "proj_old1", `{"confirm_name":"Toko Lama","delete_data":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(f.calls) != 1 || f.calls[0] != "pg-drop old1" {
+		t.Fatalf("helper calls = %v, want the PostgreSQL database dropped", f.calls)
+	}
+}
+
+func TestDeleteProjectKeepsUsersOwnDatabase(t *testing.T) {
+	f := newDeleteFixture(t)
+	ctx := context.Background()
+	ct, _ := crypto.EncryptAESGCM(f.srv.MasterKey, []byte("postgres://me:pw@db.example.com/shop"))
+	_ = f.st.UpsertEnvVar(ctx, &models.EnvVar{ID: "e1", ProjectID: "proj_old1", Key: "DATABASE_URL", Scope: "runtime", Ciphertext: ct, UpdatedAt: time.Now().UTC()})
+	if rec := f.del(t, "owner", "proj_old1", `{"confirm_name":"Toko Lama","delete_data":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("a database ARVEDEPLOY did not create must never be dropped: %v", f.calls)
+	}
+}

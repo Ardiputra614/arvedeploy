@@ -18,8 +18,9 @@ import (
 type deleteProjectRequest struct {
 	// ConfirmName must equal the project's name, as typed by the owner.
 	ConfirmName string `json:"confirm_name"`
-	// DeleteData also removes the app's persistent data, cache and its
-	// MariaDB database. Off by default; it cannot be undone.
+	// DeleteData also removes the app's persistent data, cache and the
+	// MariaDB or PostgreSQL database ARVEDEPLOY created for it. Off by
+	// default; it cannot be undone.
 	DeleteData bool `json:"delete_data"`
 }
 
@@ -80,9 +81,13 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read domains")
 		return
 	}
-	hasDatabase := false
+	hasDatabase, hasPostgres := false, false
 	if req.DeleteData {
 		if hasDatabase, err = s.projectDatabaseProvisioned(r.Context(), proj.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read project environment")
+			return
+		}
+		if hasPostgres, err = s.projectPostgresProvisioned(r.Context(), proj.ID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to read project environment")
 			return
 		}
@@ -152,6 +157,19 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 				s.Logger.Error("delete project: purge data", "project", proj.ID, "error", err)
 				writeError(w, http.StatusInternalServerError, "the app is stopped and its releases are removed, but its data could not be removed; try again")
 				return
+			}
+		}
+		if hasPostgres {
+			if s.Toolchains == nil {
+				dataWarnings = append(dataWarnings, "the PostgreSQL database was not removed (database tools are not available)")
+			} else if err := s.Toolchains.DropPostgresDatabase(r.Context(), runtime.AppKey(proj.ID)); err != nil {
+				if errors.Is(err, toolchain.ErrPostgresMissing) {
+					dataWarnings = append(dataWarnings, "the PostgreSQL database was not removed because PostgreSQL is not running")
+				} else {
+					s.Logger.Error("delete project: drop postgres database", "project", proj.ID, "error", err)
+					writeError(w, http.StatusInternalServerError, "the app's files are removed, but its PostgreSQL database could not be removed; try again")
+					return
+				}
 			}
 		}
 		if hasDatabase {

@@ -24,8 +24,8 @@ ARVEDEPLOY adalah panel deployment self-hosted untuk VPS, seperti Vercel versi r
 | WordPress | FrankenPHP (PHP 8) | Repo lengkap atau hanya `wp-content`; inti WordPress diunduh dan diverifikasi |
 
 - **Zero-downtime untuk semua jenis.** Go, Next.js, Laravel, dan WordPress: release baru dinyalakan di port baru, health check, traffic dipindah, release lama dihentikan setelah request berjalan selesai. Static: link release diganti atomik.
-- **Toolchain otomatis.** Go, Node.js, PHP (FrankenPHP + Composer), dan MariaDB dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
-- **Database per project.** Project Laravel/WordPress bisa mendapat database MariaDB sendiri dengan satu klik (Environment → **Buat database**).
+- **Toolchain otomatis.** Go, Node.js, dan PHP (FrankenPHP + Composer) dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. MariaDB dipasang hanya bila kamu memilihnya di menu Toolchain. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
+- **Database per project, bila dipilih.** MariaDB (variabel `DB_*`) atau PostgreSQL (variabel `DATABASE_URL`), dipilih saat membuat proyek atau di Environment → **Database project**. Tiap proyek punya user database sendiri yang tidak bisa membuka database proyek lain.
 - Docker dan runtime lain belum didukung.
 
 ---
@@ -160,7 +160,7 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 ## 🚢 Deploy Project
 
 1. **Project baru** → pilih repository dan branch. Framework **terdeteksi otomatis** (Laravel, WordPress, Next.js, Vite/React/Vue, CRA, Astro, Go) dan folder output, package Go, serta health check langsung diisi; tinggal ubah bila perlu.
-2. **Environment**: isi variabel (terenkripsi AES-256-GCM). **Ambil dari .env.example** mengisi daftar nama variabel dari repo (root atau folder backend) — tinggal isi nilainya; alamat seperti `127.0.0.1:8090` otomatis jadi `127.0.0.1:${PORT}`. **Tempel .env** untuk memasukkan banyak variabel sekaligus. Laravel/WordPress: **Buat database** untuk MariaDB otomatis.
+2. **Environment**: isi variabel (terenkripsi AES-256-GCM). **Ambil dari .env.example** mengisi daftar nama variabel dari repo (root atau folder backend) — tinggal isi nilainya; alamat seperti `127.0.0.1:8090` otomatis jadi `127.0.0.1:${PORT}`. **Tempel .env** untuk memasukkan banyak variabel sekaligus. **Database project**: pilih MariaDB atau PostgreSQL lalu **Buat database**; `DATABASE_URL` yang sudah kamu isi sendiri tidak ditimpa.
 3. **Domain**: tambahkan domain sendiri (HTTPS otomatis), atau aktifkan alamat otomatis dengan `arvedeploy domain apps sslip` tanpa membeli domain.
 4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Pantau log build dan deploy secara real-time.
 5. **Rollback** ke release sebelumnya kapan saja dari dashboard.
