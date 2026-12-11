@@ -8,6 +8,7 @@ import (
 
 	"github.com/arvedeploy/arvedeploy/internal/acme"
 	"github.com/arvedeploy/arvedeploy/internal/models"
+	"github.com/arvedeploy/arvedeploy/internal/traffic"
 )
 
 // CertIssuer requests a TLS certificate for a hostname (HTTP-01 via nginx).
@@ -47,6 +48,12 @@ func (w *Worker) issuePendingCertificates(ctx context.Context, proj *models.Proj
 			dom.TLSStatus = "failed"
 			_ = w.Store.UpdateDomain(ctx, dom)
 			logStep("warn", fmt.Sprintf("HTTPS certificate for %s failed; site stays on HTTP until retried: %v", dom.Hostname, err))
+			continue
+		}
+		if errors.Is(traffic.CheckCertificate(w.CertRoot, dom.Hostname), traffic.ErrCertificateUnreadable) {
+			dom.TLSStatus = "failed"
+			_ = w.Store.UpdateDomain(ctx, dom)
+			logStep("warn", fmt.Sprintf("HTTPS certificate for %s was issued, but %v", dom.Hostname, traffic.ErrCertificateUnreadable))
 			continue
 		}
 		dom.TLSStatus = "active"

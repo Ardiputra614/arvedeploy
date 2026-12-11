@@ -393,6 +393,15 @@ EOF
   fi
 fi
 
+# certbot keeps live/ and archive/ at 0700. The API and worker (user
+# arvedeploy) must see that a certificate exists to switch a site to HTTPS, so
+# grant traverse-only access; private keys stay 0600 root.
+install -d -m 0700 /etc/letsencrypt/live /etc/letsencrypt/archive
+if command -v setfacl >/dev/null 2>&1; then
+  setfacl -m u:arvedeploy:x /etc/letsencrypt/live /etc/letsencrypt/archive || \
+    log "Warning: could not let arvedeploy reach /etc/letsencrypt; HTTPS sites stay on HTTP."
+fi
+
 # Reload nginx after every successful certificate renewal.
 install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/arvedeploy-nginx-reload.sh <<'EOF'

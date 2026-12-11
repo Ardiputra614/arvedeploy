@@ -201,6 +201,7 @@ func main() {
 
 		DrainTimeout: cfg.DrainTimeout,
 		AutoTLS:      cfg.SSLMode == "auto",
+		CertRoot:     cfg.CertRoot,
 	}
 	// The Let's Encrypt email may be saved from the dashboard after the
 	// worker started, so it is read again for every certificate request.

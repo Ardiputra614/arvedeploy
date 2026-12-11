@@ -87,6 +87,8 @@ func newTestWorker(t *testing.T, health HealthChecker, sw TrafficSwitcher) (*Wor
 		Switcher:  sw,
 		DataDir:   t.TempDir(),
 		Logger:    slog.Default(),
+		// Never look at the machine's real /etc/letsencrypt in tests.
+		CertRoot: t.TempDir(),
 	}
 	return w, st, releasesDir
 }

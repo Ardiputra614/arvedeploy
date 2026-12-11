@@ -112,8 +112,32 @@ done
 # worker units keep read-only (ProtectSystem=strict) for everything they start,
 # including this wrapper through sudo. Run the validated command as its own
 # short-lived systemd unit so it gets the normal root filesystem view.
+use_systemd_run=false
 if [ "$(id -u)" -eq 0 ] && [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
-  exec systemd-run --quiet --wait --pipe --collect --service-type=oneshot \
-    --unit="arvedeploy-certbot-$$" -- "$CERTBOT_BIN" "$@"
+  use_systemd_run=true
 fi
-exec "$CERTBOT_BIN" "$@"
+
+status=0
+if [ "$use_systemd_run" = true ]; then
+  systemd-run --quiet --wait --pipe --collect --service-type=oneshot \
+    --unit="arvedeploy-certbot-$$" -- "$CERTBOT_BIN" "$@" || status=$?
+else
+  "$CERTBOT_BIN" "$@" || status=$?
+fi
+
+# certbot keeps /etc/letsencrypt/live and archive at mode 0700. The API and
+# worker run as the arvedeploy user and must see that a certificate exists
+# before they switch a site to HTTPS, so grant that user traverse-only access
+# (no read: private keys stay 0600 root). Repeated here because certbot may
+# have created the directories after ARVEDEPLOY was installed.
+if [ "$status" -eq 0 ] && [ "$(id -u)" -eq 0 ] && command -v setfacl >/dev/null 2>&1 \
+  && id arvedeploy >/dev/null 2>&1 && [ -d /etc/letsencrypt/live ] && [ -d /etc/letsencrypt/archive ]; then
+  if [ "$use_systemd_run" = true ]; then
+    systemd-run --quiet --wait --collect --service-type=oneshot \
+      --unit="arvedeploy-certacl-$$" -- "$(command -v setfacl)" -m u:arvedeploy:x \
+      /etc/letsencrypt/live /etc/letsencrypt/archive >/dev/null 2>&1 || true
+  else
+    setfacl -m u:arvedeploy:x /etc/letsencrypt/live /etc/letsencrypt/archive 2>/dev/null || true
+  fi
+fi
+exit "$status"

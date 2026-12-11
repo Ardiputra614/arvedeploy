@@ -141,12 +141,43 @@ func (s *Switcher) ApplySites(ctx context.Context, project *models.Project, rele
 }
 
 func (s *Switcher) certPaths(hostname string) (string, string) {
-	root := s.CertRoot
+	return CertificatePaths(s.CertRoot, hostname)
+}
+
+// CertificatePaths returns the fullchain and private key paths certbot uses
+// for hostname under root (default /etc/letsencrypt/live).
+func CertificatePaths(root, hostname string) (string, string) {
 	if root == "" {
 		root = "/etc/letsencrypt/live"
 	}
 	base := filepath.Join(root, hostname)
 	return filepath.Join(base, "fullchain.pem"), filepath.Join(base, "privkey.pem")
+}
+
+// ErrCertificateUnreadable means a certificate may exist but the ARVEDEPLOY
+// service user cannot reach it, so the site cannot be switched to HTTPS.
+// certbot keeps /etc/letsencrypt/live and archive at mode 0700; the installer
+// and the certbot wrapper grant the arvedeploy user traverse access.
+var ErrCertificateUnreadable = errors.New("ARVEDEPLOY cannot reach the certificate files in /etc/letsencrypt (permission denied); run `sudo arvedeploy update`, or `sudo setfacl -m u:arvedeploy:x /etc/letsencrypt/live /etc/letsencrypt/archive`")
+
+// CheckCertificate reports whether the certificate for hostname can be
+// served: nil when both files exist, ErrCertificateUnreadable when the
+// service user may not look at them, and the stat error otherwise.
+func CheckCertificate(root, hostname string) error {
+	cert, key := CertificatePaths(root, hostname)
+	for _, path := range []string{cert, key} {
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrPermission) {
+			return ErrCertificateUnreadable
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", path)
+		}
+	}
+	return nil
 }
 
 func fileExists(path string) bool {

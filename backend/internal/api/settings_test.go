@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +200,37 @@ func TestIssueTLSUsesEmailSavedInDashboard(t *testing.T) {
 	}
 	if len(runner.calls) != 1 || !strings.Contains(strings.Join(runner.calls[0], " "), "-m owner@example.com") {
 		t.Fatalf("expected certbot with the saved email, got %v", runner.calls)
+	}
+}
+
+// A certificate the service user cannot reach must not be reported as active
+// HTTPS, because nginx would keep serving the site over HTTP only.
+func TestIssueTLSReportsUnreadableCertificate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	st := store.NewMemoryStore()
+	seedProjectAndDomain(t, st, "pending")
+	ctx := context.Background()
+	if err := st.CreateRelease(ctx, &models.Release{ID: "r1", ProjectID: "p1", IsActive: true, Port: 30001, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, st)
+	srv.Switcher = &fakeSwitcher{}
+	srv.Cfg.SSLMode = "auto"
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	srv.Cfg.CertRoot = root
+	srv.CertIssuer = &fakeIssuer{}
+
+	rec := issueTLS(t, srv)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "setfacl") {
+		t.Fatalf("expected 500 explaining the permission fix, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if domains, _ := st.ListDomains(ctx, "p1"); domains[0].TLSStatus != "failed" {
+		t.Fatalf("expected failed, got %q", domains[0].TLSStatus)
 	}
 }

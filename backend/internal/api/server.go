@@ -30,6 +30,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/rbac"
 	"github.com/arvedeploy/arvedeploy/internal/runtime"
 	"github.com/arvedeploy/arvedeploy/internal/store"
+	"github.com/arvedeploy/arvedeploy/internal/traffic"
 )
 
 type Server struct {
@@ -1143,6 +1144,15 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.UpdateDomain(r.Context(), dom)
 		s.Logger.Warn("certificate issuance failed", "domain", dom.Hostname, "error", err)
 		writeError(w, http.StatusBadGateway, "certificate issuance failed")
+		return
+	}
+	if errors.Is(traffic.CheckCertificate(s.Cfg.CertRoot, dom.Hostname), traffic.ErrCertificateUnreadable) {
+		// nginx would keep serving HTTP only: the switcher cannot see the
+		// certificate, so say why instead of reporting HTTPS as active.
+		dom.TLSStatus = "failed"
+		_ = s.Store.UpdateDomain(r.Context(), dom)
+		s.Logger.Warn("certificate issued but unreadable by the service user", "domain", dom.Hostname)
+		writeError(w, http.StatusInternalServerError, "certificate issued, but "+traffic.ErrCertificateUnreadable.Error())
 		return
 	}
 	dom.TLSStatus = "active"
