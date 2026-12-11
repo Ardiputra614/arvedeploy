@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/arvedeploy/arvedeploy/internal/acme"
 	"github.com/arvedeploy/arvedeploy/internal/admission"
@@ -192,6 +193,7 @@ func (s *Server) Router() http.Handler {
 
 	mux.HandleFunc("POST /api/v1/projects/{id}/deployments", s.requireAuth(s.handleTriggerDeployment))
 	mux.HandleFunc("GET /api/v1/projects/{id}/deployments", s.requireAuth(s.handleListDeployments))
+	mux.HandleFunc("GET /api/v1/deployments/latest", s.requireAuth(s.handleLatestDeployments))
 	mux.HandleFunc("POST /api/v1/deployments/{id}/rollback", s.requireAuth(s.handleRollback))
 	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", s.requireAuth(s.handleCancelDeployment))
 	mux.HandleFunc("GET /api/v1/deployments/{id}/stream", s.requireAuth(s.handleStreamLogs))
@@ -736,6 +738,29 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deployments": deps})
+}
+
+// handleLatestDeployments returns the newest deployment of each project the
+// user can read, so the dashboard can show live progress cheaply.
+func (s *Server) handleLatestDeployments(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value(ctxUserIDKey).(string)
+	memberships, err := s.Store.ListMemberships(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load memberships")
+		return
+	}
+	latest, err := s.Store.LatestDeployments(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list deployments")
+		return
+	}
+	out := []models.Deployment{}
+	for _, d := range latest {
+		if rbac.Authorize(memberships, rbac.PermProjectRead, d.ProjectID) == nil {
+			out = append(out, d)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployments": out})
 }
 
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
@@ -1472,6 +1497,10 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Ref        string `json:"ref"`
 		After      string `json:"after"`
+		HeadCommit struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		} `json:"head_commit"`
 		Repository struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
@@ -1524,7 +1553,11 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			s.Logger.Warn("webhook push dropped: build queue is full", "project", proj.ID, "delivery_id", deliveryID)
 			continue
 		}
-		dep, err := s.enqueueWebhookDeployment(r.Context(), proj, deliveryID, payload.After)
+		message := ""
+		if strings.EqualFold(payload.HeadCommit.ID, payload.After) {
+			message = commitTitle(payload.HeadCommit.Message)
+		}
+		dep, err := s.enqueueWebhookDeployment(r.Context(), proj, deliveryID, payload.After, message)
 		if err != nil {
 			s.Logger.Error("webhook deployment enqueue failed", "project", proj.ID, "error", err)
 			continue
@@ -1546,20 +1579,38 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) enqueueWebhookDeployment(ctx context.Context, proj *models.Project, deliveryID, commitSHA string) (*models.Deployment, error) {
+// commitTitle is the first line of a commit message, without control
+// characters and cut to 120 characters, for showing next to a deployment.
+func commitTitle(message string) string {
+	line, _, _ := strings.Cut(message, "\n")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, line)
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > 120 {
+		line = strings.TrimSpace(string(r[:119])) + "…"
+	}
+	return line
+}
+
+func (s *Server) enqueueWebhookDeployment(ctx context.Context, proj *models.Project, deliveryID, commitSHA, commitMessage string) (*models.Deployment, error) {
 	depID, err := crypto.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	dep := &models.Deployment{
-		ID:          "dep_" + depID,
-		ProjectID:   proj.ID,
-		CommitSHA:   commitSHA,
-		Status:      models.StatusQueued,
-		TriggerType: "github_webhook",
-		DeliveryID:  deliveryID,
-		StartedAt:   now,
+		ID:            "dep_" + depID,
+		ProjectID:     proj.ID,
+		CommitSHA:     commitSHA,
+		Status:        models.StatusQueued,
+		TriggerType:   "github_webhook",
+		DeliveryID:    deliveryID,
+		CommitMessage: commitMessage,
+		StartedAt:     now,
 	}
 	if err := s.Store.CreateDeployment(ctx, dep); err != nil {
 		return nil, fmt.Errorf("create deployment: %w", err)

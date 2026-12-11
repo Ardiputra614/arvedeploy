@@ -31,7 +31,9 @@ func (f *fakeBuilder) ResolveCommit(context.Context, *models.Project) (string, e
 	return f.resolveSHA, f.resolveErr
 }
 
-func (f *fakeBuilder) Build(_ context.Context, project *models.Project, sha string) (*build.Result, error) {
+func (f *fakeBuilder) Build(ctx context.Context, project *models.Project, sha string) (*build.Result, error) {
+	build.ReportPhase(ctx, models.PhaseCheckout)
+	build.ReportPhase(ctx, models.PhaseBuild)
 	f.buildCalls++
 	f.builtSHA = sha
 	if f.buildErr != nil {

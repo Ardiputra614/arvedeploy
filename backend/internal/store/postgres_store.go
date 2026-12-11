@@ -344,29 +344,29 @@ func (s *PostgresStore) DeleteDomain(ctx context.Context, projectID, domainID st
 
 // Deployments, Releases & Logs
 func (s *PostgresStore) CreateDeployment(ctx context.Context, d *models.Deployment) error {
-	const q = `INSERT INTO deployments (id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, release_id, error_message, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+	const q = `INSERT INTO deployments (id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, release_id, error_message, started_at, finished_at, phase, commit_message)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`
 	// release_id is a nullable foreign key. An empty string is not a valid
 	// release ID, so store NULL until the deployment has a release.
-	_, err := s.pool.Exec(ctx, q, d.ID, d.ProjectID, d.CommitSHA, d.ArtifactDigest, d.Status, d.TriggerType, d.DeliveryID, nullIfEmpty(d.ReleaseID), d.ErrorMessage, d.StartedAt, d.FinishedAt)
+	_, err := s.pool.Exec(ctx, q, d.ID, d.ProjectID, d.CommitSHA, d.ArtifactDigest, d.Status, d.TriggerType, d.DeliveryID, nullIfEmpty(d.ReleaseID), d.ErrorMessage, d.StartedAt, d.FinishedAt, d.Phase, d.CommitMessage)
 	return err
 }
 
 func (s *PostgresStore) GetDeployment(ctx context.Context, id string) (*models.Deployment, error) {
-	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at FROM deployments WHERE id = $1`
+	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at, phase, commit_message FROM deployments WHERE id = $1`
 	row := s.pool.QueryRow(ctx, q, id)
 	return scanDeployment(row)
 }
 
 func (s *PostgresStore) GetDeploymentByDeliveryID(ctx context.Context, projectID, deliveryID string) (*models.Deployment, error) {
-	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at FROM deployments WHERE project_id = $1 AND delivery_id = $2`
+	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at, phase, commit_message FROM deployments WHERE project_id = $1 AND delivery_id = $2`
 	row := s.pool.QueryRow(ctx, q, projectID, deliveryID)
 	return scanDeployment(row)
 }
 
 func scanDeployment(row pgx.Row) (*models.Deployment, error) {
 	var d models.Deployment
-	err := row.Scan(&d.ID, &d.ProjectID, &d.CommitSHA, &d.ArtifactDigest, &d.Status, &d.TriggerType, &d.DeliveryID, &d.ReleaseID, &d.ErrorMessage, &d.StartedAt, &d.FinishedAt)
+	err := row.Scan(&d.ID, &d.ProjectID, &d.CommitSHA, &d.ArtifactDigest, &d.Status, &d.TriggerType, &d.DeliveryID, &d.ReleaseID, &d.ErrorMessage, &d.StartedAt, &d.FinishedAt, &d.Phase, &d.CommitMessage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -377,7 +377,7 @@ func scanDeployment(row pgx.Row) (*models.Deployment, error) {
 }
 
 func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) ([]models.Deployment, error) {
-	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at FROM deployments WHERE project_id = $1 ORDER BY started_at DESC`
+	const q = `SELECT id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at, phase, commit_message FROM deployments WHERE project_id = $1 ORDER BY started_at DESC`
 	rows, err := s.pool.Query(ctx, q, projectID)
 	if err != nil {
 		return nil, err
@@ -386,7 +386,7 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) (
 	var out []models.Deployment
 	for rows.Next() {
 		var d models.Deployment
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.CommitSHA, &d.ArtifactDigest, &d.Status, &d.TriggerType, &d.DeliveryID, &d.ReleaseID, &d.ErrorMessage, &d.StartedAt, &d.FinishedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.CommitSHA, &d.ArtifactDigest, &d.Status, &d.TriggerType, &d.DeliveryID, &d.ReleaseID, &d.ErrorMessage, &d.StartedAt, &d.FinishedAt, &d.Phase, &d.CommitMessage); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -395,8 +395,10 @@ func (s *PostgresStore) ListDeployments(ctx context.Context, projectID string) (
 }
 
 func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *models.Deployment) error {
-	const q = `UPDATE deployments SET status=$2, release_id=$3, error_message=$4, finished_at=$5 WHERE id=$1`
-	res, err := s.pool.Exec(ctx, q, d.ID, d.Status, nullIfEmpty(d.ReleaseID), d.ErrorMessage, d.FinishedAt)
+	// commit_sha and artifact_digest are filled in once known: a manual deploy
+	// resolves the branch head, and a source build records its digest.
+	const q = `UPDATE deployments SET status=$2, release_id=$3, error_message=$4, finished_at=$5, commit_sha=$6, artifact_digest=$7 WHERE id=$1`
+	res, err := s.pool.Exec(ctx, q, d.ID, d.Status, nullIfEmpty(d.ReleaseID), d.ErrorMessage, d.FinishedAt, d.CommitSHA, d.ArtifactDigest)
 	if err != nil {
 		return err
 	}
@@ -404,6 +406,39 @@ func (s *PostgresStore) UpdateDeployment(ctx context.Context, d *models.Deployme
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetDeploymentPhase records the step a running deployment is on. It touches
+// nothing else, so it never undoes a cancel or a status written meanwhile.
+func (s *PostgresStore) SetDeploymentPhase(ctx context.Context, id, phase string) error {
+	res, err := s.pool.Exec(ctx, `UPDATE deployments SET phase = $2 WHERE id = $1`, id, phase)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// LatestDeployments returns the newest deployment of every project.
+func (s *PostgresStore) LatestDeployments(ctx context.Context) ([]models.Deployment, error) {
+	const q = `SELECT DISTINCT ON (project_id) id, project_id, commit_sha, artifact_digest, status, trigger_type, delivery_id, COALESCE(release_id, ''), error_message, started_at, finished_at, phase, commit_message
+		FROM deployments ORDER BY project_id, started_at DESC, id DESC`
+	rows, err := s.pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.Deployment
+	for rows.Next() {
+		var d models.Deployment
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.CommitSHA, &d.ArtifactDigest, &d.Status, &d.TriggerType, &d.DeliveryID, &d.ReleaseID, &d.ErrorMessage, &d.StartedAt, &d.FinishedAt, &d.Phase, &d.CommitMessage); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresStore) AppendDeploymentLog(ctx context.Context, log *models.DeploymentLog) error {

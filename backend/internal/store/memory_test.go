@@ -69,3 +69,30 @@ func TestMemoryStoreDeletesExpiredSessions(t *testing.T) {
 		t.Fatalf("expected fresh session to remain, got %v", err)
 	}
 }
+
+func TestMemoryLatestDeploymentsAndPhase(t *testing.T) {
+	ctx := context.Background()
+	s := NewMemoryStore()
+	base := time.Now().UTC()
+	for i, d := range []models.Deployment{
+		{ID: "a1", ProjectID: "a", StartedAt: base},
+		{ID: "a2", ProjectID: "a", StartedAt: base.Add(time.Minute)},
+		{ID: "b1", ProjectID: "b", StartedAt: base},
+	} {
+		d := d
+		d.Status = models.StatusQueued
+		if err := s.CreateDeployment(ctx, &d); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if err := s.SetDeploymentPhase(ctx, "a2", models.PhaseBuild); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeploymentPhase(ctx, "missing", models.PhaseBuild); err != ErrNotFound {
+		t.Fatalf("missing = %v", err)
+	}
+	latest, err := s.LatestDeployments(ctx)
+	if err != nil || len(latest) != 2 || latest[0].ID != "a2" || latest[0].Phase != models.PhaseBuild || latest[1].ID != "b1" {
+		t.Fatalf("latest = %+v err=%v", latest, err)
+	}
+}

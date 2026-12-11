@@ -180,6 +180,10 @@ export interface Deployment {
   trigger_type: string;
   release_id?: string;
   error_message?: string;
+  /** Step a running deployment is on; stays on the step where it failed. */
+  phase?: string;
+  /** First line of the pushed commit's message, when GitHub sent one. */
+  commit_message?: string;
   started_at: string;
   finished_at?: string;
 }

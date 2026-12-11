@@ -343,6 +343,36 @@ func (m *MemoryStore) UpdateDeployment(_ context.Context, d *models.Deployment) 
 	return nil
 }
 
+func (m *MemoryStore) SetDeploymentPhase(_ context.Context, id, phase string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deployments[id]
+	if !ok {
+		return ErrNotFound
+	}
+	d.Phase = phase
+	m.deployments[id] = d
+	return nil
+}
+
+func (m *MemoryStore) LatestDeployments(_ context.Context) ([]models.Deployment, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	latest := map[string]models.Deployment{}
+	for _, d := range m.deployments {
+		cur, ok := latest[d.ProjectID]
+		if !ok || d.StartedAt.After(cur.StartedAt) || (d.StartedAt.Equal(cur.StartedAt) && d.ID > cur.ID) {
+			latest[d.ProjectID] = d
+		}
+	}
+	out := make([]models.Deployment, 0, len(latest))
+	for _, d := range latest {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProjectID < out[j].ProjectID })
+	return out, nil
+}
+
 func (m *MemoryStore) AppendDeploymentLog(_ context.Context, l *models.DeploymentLog) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

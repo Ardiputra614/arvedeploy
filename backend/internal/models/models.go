@@ -208,9 +208,27 @@ type Deployment struct {
 	DeliveryID     string           `json:"delivery_id,omitempty"`
 	ReleaseID      string           `json:"release_id,omitempty"`
 	ErrorMessage   string           `json:"error_message,omitempty"`
-	StartedAt      time.Time        `json:"started_at"`
-	FinishedAt     *time.Time       `json:"finished_at,omitempty"`
+	// Phase is the step a running deployment is on (see Phase* constants);
+	// it stays on the step where a deployment failed.
+	Phase string `json:"phase"`
+	// CommitMessage is the first line of the pushed commit's message, when
+	// GitHub sent one.
+	CommitMessage string     `json:"commit_message,omitempty"`
+	StartedAt     time.Time  `json:"started_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
+
+// Deployment phases, in the order a deployment goes through them. A
+// deployment that reuses an already built artifact skips checkout and build.
+const (
+	PhasePrepare     = "prepare"
+	PhaseCheckout    = "checkout"
+	PhaseBuild       = "build"
+	PhaseStart       = "start"
+	PhaseHealthCheck = "health_check"
+	PhaseSwitch      = "switch"
+	PhaseVerify      = "verify"
+)
 
 type DeploymentLog struct {
 	ID           int64     `json:"id"`

@@ -148,6 +148,10 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 			CreatedAt:    time.Now().UTC(),
 		})
 	}
+	setPhase := func(phase string) {
+		dep.Phase = phase
+		_ = w.Store.SetDeploymentPhase(wctx, dep.ID, phase)
+	}
 	failDeployment := func(reason string, cause error) error {
 		if errors.Is(context.Cause(ctx), errCancelledByUser) {
 			w.markCancelled(wctx, proj, dep)
@@ -176,6 +180,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	// 1. Validating & Admission Control
 	dep.Status = models.StatusValidating
 	_ = w.Store.UpdateDeployment(ctx, dep)
+	setPhase(models.PhasePrepare)
 	logStep("info", "Running resource admission check")
 
 	if err := w.Admission.CheckDeployment(w.DataDir, proj.Preset); err != nil {
@@ -226,7 +231,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 			return failDeployment("source builds are disabled", errors.New("build runner is not configured"))
 		}
 		logStep("info", fmt.Sprintf("Building source %s at %s", proj.RepoFullName, dep.CommitSHA))
-		result, err := w.Builder.Build(ctx, proj, dep.CommitSHA)
+		result, err := w.Builder.Build(build.WithPhaseReporter(ctx, setPhase), proj, dep.CommitSHA)
 		if err != nil {
 			if result != nil {
 				w.logBuildOutput(ctx, dep.ID, result.Log, logStep)
@@ -250,6 +255,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 		entrypoint = staged.Entrypoint
 	}
 
+	setPhase(models.PhaseStart)
 	releaseID := fmt.Sprintf("rel-%s-%d", proj.ID, time.Now().UTC().UnixNano())
 	releaseDir, err := w.Runtime.MaterializeRelease(proj.ID, dep.CommitSHA, releaseID)
 	if err != nil {
@@ -312,6 +318,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	// 3. Health check before traffic switch
 	dep.Status = models.StatusHealthCheck
 	_ = w.Store.UpdateDeployment(ctx, dep)
+	setPhase(models.PhaseHealthCheck)
 	logStep("info", "Running candidate health check")
 
 	if err := w.Health.Check(ctx, proj, candidate); err != nil {
@@ -358,6 +365,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	}
 	dep.Status = models.StatusSwitching
 	_ = w.Store.UpdateDeployment(ctx, dep)
+	setPhase(models.PhaseSwitch)
 	logStep("info", "Switching traffic to candidate release")
 
 	if err := w.Switcher.Switch(ctx, proj, candidate); err != nil {
@@ -368,6 +376,7 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	// 5. Verifying active release
 	dep.Status = models.StatusVerifying
 	_ = w.Store.UpdateDeployment(ctx, dep)
+	setPhase(models.PhaseVerify)
 	logStep("info", "Verifying live endpoint")
 
 	if err := w.Health.Check(ctx, proj, candidate); err != nil {

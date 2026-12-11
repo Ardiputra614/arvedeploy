@@ -74,8 +74,9 @@ DELETE /api/v1/projects/{id}/env/{key}
 GET    /api/v1/monitoring/server
 GET    /api/v1/projects/{id}/health
 GET    /api/v1/deployments/{id}/stream
+GET    /api/v1/deployments/latest
 ```
-Endpoint `env` hanya mengembalikan nilai masked. Endpoint `stream` adalah SSE dengan `Last-Event-ID`.
+Endpoint `env` hanya mengembalikan nilai masked. Endpoint `stream` adalah SSE dengan `Last-Event-ID`. Endpoint `latest` mengembalikan deployment terbaru tiap project yang boleh dibaca user, termasuk `phase` (`prepare`, `checkout`, `build`, `start`, `health_check`, `switch`, `verify`; tetap di tahap tempat deploy gagal) dan `commit_message` (baris pertama pesan commit dari push GitHub); dashboard memakainya untuk progres langsung.
 ```
 Semua endpoint wajib autentikasi, authorization per resource, validasi input, rate limit yang sesuai, dan response error konsisten. Webhook menggunakan signature provider, bukan session login.
 
