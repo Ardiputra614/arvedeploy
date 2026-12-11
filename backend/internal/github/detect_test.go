@@ -41,6 +41,37 @@ func TestDetectFrom(t *testing.T) {
 		{"go-root", RepoFiles{Root: map[string]string{"go.mod": "file", "main.go": "file"}}, "go-binary", func(d *Detection) bool { return d.BuildTarget == "." }},
 		{"go-cmd", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"}, CmdDirs: []string{"server"}}, "go-binary",
 			func(d *Detection) bool { return d.BuildTarget == "./cmd/server" }},
+		{"go-cmd-server-first", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"}, RepoName: "shop",
+			CmdDirs: []string{"cetak-windows", "dbcheck", "pos"}, CmdMain: map[string]string{
+				"cetak-windows": "package main\nfunc main() { ln, _ := net.Listen(\"tcp\", addr); http.Serve(ln, h) }",
+				"dbcheck":       "package main\nfunc main() { db.Ping() }",
+				"pos":           "package main\nfunc main() { addr := env(\"PORT\", \"3000\"); srv.ListenAndServe() }",
+			}}, "go-binary", func(d *Detection) bool {
+			return d.BuildTarget == "./cmd/pos" && len(d.Notes) == 2 && strings.Contains(d.Notes[0], "dipilih cmd/pos")
+		}},
+		{"go-cmd-name-hint", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"},
+			CmdDirs: []string{"migrate", "server"}, CmdMain: map[string]string{}}, "go-binary",
+			func(d *Detection) bool { return d.BuildTarget == "./cmd/server" }},
+		{"go-cmd-repo-name", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"}, RepoName: "Shop",
+			CmdDirs: []string{"importer", "shop"}}, "go-binary",
+			func(d *Detection) bool { return d.BuildTarget == "./cmd/shop" }},
+		{"go-cmd-ambiguous", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"},
+			CmdDirs: []string{"beta", "alpha"}}, "go-binary", func(d *Detection) bool {
+			return d.BuildTarget == "./cmd/alpha" && strings.Contains(d.Notes[0], "pilih package Go yang benar")
+		}},
+		{"go-cmd-windows-only", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"},
+			CmdDirs: []string{"agent", "printer"}, CmdMain: map[string]string{
+				"agent":   "//go:build windows\n\npackage main\nfunc main() { _ = os.Getenv(\"PORT\"); http.ListenAndServe(a, h) }",
+				"printer": "package main\nfunc main() { http.ListenAndServe(\":\"+os.Getenv(\"PORT\"), h) }",
+			}}, "go-binary", func(d *Detection) bool { return d.BuildTarget == "./cmd/printer" }},
+		{"go-cmd-health", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir"},
+			CmdDirs: []string{"api", "tool"}, CmdMain: map[string]string{
+				"api": "package main\nfunc main() { mux.HandleFunc(\"/healthz\", ok); http.ListenAndServe(\":\"+os.Getenv(\"PORT\"), mux) }",
+			}}, "go-binary", func(d *Detection) bool { return d.BuildTarget == "./cmd/api" && d.HealthCheckPath == "/healthz" }},
+		{"go-embedded-frontend", RepoFiles{Root: map[string]string{"go.mod": "file", "cmd": "dir", "web": "dir"},
+			CmdDirs: []string{"server"}, EmbeddedFrontend: "web",
+			Files: map[string]string{"web/package.json": `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"5"}}`}},
+			"go-binary", func(d *Detection) bool { return d.OutputDir == "web/dist" && d.BuildTarget == "./cmd/server" }},
 		{"unknown", RepoFiles{Root: map[string]string{"README.md": "file"}}, "", nil},
 	}
 	for _, c := range cases {
@@ -113,6 +144,66 @@ func TestDetectRepoMonorepo(t *testing.T) {
 	defer gh.Close()
 	d, err := New(gh.URL).DetectRepo(context.Background(), "", "acme", "leadgen", "")
 	if err != nil || d.Preset != "go-binary" || d.BuildTarget != "./backend/cmd/server" || d.OutputDir != "frontend/dist" {
+		t.Fatalf("got %+v %v", d, err)
+	}
+}
+
+// TestDetectRepoPicksServerAmongPrograms mirrors a Go + React repository with
+// three programs under cmd/: detection must choose the web server, not the
+// first name alphabetically, and build the embedded frontend first.
+func TestDetectRepoPicksServerAmongPrograms(t *testing.T) {
+	file := func(s string) map[string]string {
+		return map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(s))}
+	}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/repos/acme/kasir/contents/") {
+		case "":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"go.mod", "file"}, {"cmd", "dir"}, {"internal", "dir"}, {"web", "dir"}})
+		case "cmd":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"cetak-windows", "dir"}, {"dbcheck", "dir"}, {"pos", "dir"}})
+		case "cmd/cetak-windows/main.go":
+			_ = json.NewEncoder(w).Encode(file("package main\n\nfunc main() {\n\tln, err := net.Listen(\"tcp\", addr)\n\tlog.Fatal(http.Serve(ln, s.handler()))\n}\n"))
+		case "cmd/dbcheck":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"check.go", "file"}})
+		case "cmd/dbcheck/check.go":
+			_ = json.NewEncoder(w).Encode(file("package main\n\nfunc main() { db.Ping() }\n"))
+		case "cmd/pos/main.go":
+			_ = json.NewEncoder(w).Encode(file("package main\n\nfunc serve() {\n\taddr := net.JoinHostPort(env(\"HOST\", \"\"), env(\"PORT\", \"3000\"))\n\t_ = srv.ListenAndServe()\n}\n"))
+		case "web":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"embed.go", "file"}, {"package.json", "file"}, {"src", "dir"}})
+		case "web/package.json":
+			_ = json.NewEncoder(w).Encode(file(`{"scripts":{"build":"tsc -b && vite build"},"devDependencies":{"vite":"7"}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	d, err := New(gh.URL).DetectRepo(context.Background(), "", "acme", "kasir", "")
+	if err != nil || d.Preset != "go-binary" || d.BuildTarget != "./cmd/pos" || d.OutputDir != "web/dist" {
+		t.Fatalf("got %+v %v", d, err)
+	}
+}
+
+// A web folder without Go files is a separate app, not an embedded frontend.
+func TestDetectRepoIgnoresFrontendWithoutGo(t *testing.T) {
+	file := func(s string) map[string]string {
+		return map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(s))}
+	}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/repos/acme/api/contents/") {
+		case "":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"go.mod", "file"}, {"main.go", "file"}, {"web", "dir"}})
+		case "web":
+			_ = json.NewEncoder(w).Encode([]RepoEntry{{"package.json", "file"}})
+		case "web/package.json":
+			_ = json.NewEncoder(w).Encode(file(`{"scripts":{"build":"vite build"}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	d, err := New(gh.URL).DetectRepo(context.Background(), "", "acme", "api", "")
+	if err != nil || d.BuildTarget != "." || d.OutputDir != "" {
 		t.Fatalf("got %+v %v", d, err)
 	}
 }

@@ -6,6 +6,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Added (2026-12)
+- Deteksi package Go memilih program server bila `cmd/` berisi beberapa
+  program: yang membuka server HTTP dan membaca `PORT` didahulukan, lalu nama
+  seperti `server`, `api`, `web`, `app` atau nama repo. Program khusus
+  Windows dan alat bantu (`*check`, `migrate`, `cli`, ...) diturunkan.
+  Bila masih tidak bisa dibedakan, tetap muncul catatan untuk memilih sendiri.
+- Deteksi Go mengisi Frontend (mis. `web/dist`) bila folder `web/`,
+  `frontend/`, `client/` atau `ui/` berisi `package.json` dengan script build
+  dan file Go (frontend yang ditanam lewat `go:embed`), dan mengisi health
+  check dari path `/healthz` atau `/api/health` yang tertulis di program.
 - Bila health check gagal, 25 baris terakhir output aplikasi ditampilkan di
   log deploy (tidak perlu membuka file log di VPS).
 - Health check `/` (default semua preset kecuali WordPress) cukup memastikan
