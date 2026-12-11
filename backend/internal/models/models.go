@@ -121,6 +121,14 @@ type Project struct {
 	// BuildTarget is the Go main package path relative to the repository root
 	// (go-binary only). Empty means ".".
 	BuildTarget string `json:"build_target,omitempty"`
+	// GoVersion, NodeVersion and PHPVersion pin a runtime version for this
+	// project's builds and app. Empty means automatic: the repository's
+	// go.mod, .nvmrc/.node-version or package.json engines decide, and the
+	// server's pinned version is used when they ask for nothing newer. PHP is
+	// the FrankenPHP release (which bundles PHP); empty is the server's.
+	GoVersion   string `json:"go_version"`
+	NodeVersion string `json:"node_version"`
+	PHPVersion  string `json:"php_version"`
 	// GitHubInstallationID is the GitHub App installation that grants access to
 	// RepoFullName. Zero means the legacy manually-connected token is used.
 	GitHubInstallationID int64     `json:"github_installation_id,omitempty"`

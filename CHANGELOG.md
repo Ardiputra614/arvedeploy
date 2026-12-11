@@ -13,6 +13,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
 
 ### Added (2026-12)
+- **Versi Go, Node.js, dan PHP per proyek.** Go mengikuti baris `toolchain`
+  atau `go` di `go.mod`, Node.js mengikuti `.nvmrc`, `.node-version`, atau
+  `engines.node` di `package.json`, dan semuanya bisa diatur manual di
+  Pengaturan build (PHP lewat versi FrankenPHP). Versi lain diunduh saat
+  deploy yang membutuhkannya ke `/opt/arvedeploy-toolchain/versions` dan
+  dicek dengan checksum resmi (dl.google.com, nodejs.org, rilis GitHub
+  FrankenPHP). Versi bawaan server tetap dipakai bila sudah memenuhi
+  permintaan repo, jadi proyek lama berjalan seperti sebelumnya. Log build
+  mencatat versi yang dipilih (`arvedeploy: ...`). Jalankan
+  `sudo arvedeploy update` agar izin helper baru terpasang.
 - **Database PostgreSQL per proyek** di server PostgreSQL yang sudah dipakai
   ARVEDEPLOY. Tiap proyek mendapat database `arv_<key>` dan user sendiri
   dengan password acak (tanpa hak superuser, tidak bisa membuka database

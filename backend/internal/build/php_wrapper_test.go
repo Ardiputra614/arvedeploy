@@ -27,7 +27,7 @@ func TestPHPWrapperTranslatesOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFake(t, fake, "#!/bin/sh\necho \"ARGS: $*\"\nIFS=:; for d in $PHP_INI_SCAN_DIR; do [ -n \"$d\" ] && cat \"$d\"/*.ini; done\n")
-	gen := "set -e\nTOOLCHAIN_DIR=" + dir + "\nPHP_WRAPPER_MARK=mark\ntmp=" + dir + "/gen\nmkdir -p $tmp/php/bin\n" + string(m)
+	gen := "set -e\nfinal=" + dir + "/php\nPHP_WRAPPER_MARK=mark\ntmp=" + dir + "/gen\nmkdir -p $tmp/php/bin\n" + string(m)
 	if out, err := exec.Command("sh", "-c", gen).CombinedOutput(); err != nil {
 		t.Fatalf("generate wrapper: %v: %s", err, out)
 	}

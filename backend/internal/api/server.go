@@ -30,6 +30,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/nginx"
 	"github.com/arvedeploy/arvedeploy/internal/rbac"
 	"github.com/arvedeploy/arvedeploy/internal/runtime"
+	"github.com/arvedeploy/arvedeploy/internal/runtimever"
 	"github.com/arvedeploy/arvedeploy/internal/store"
 	"github.com/arvedeploy/arvedeploy/internal/traffic"
 )
@@ -539,6 +540,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		BuildTarget     *string `json:"build_target"`
 		Preset          string  `json:"preset"`
 		HealthCheckPath *string `json:"health_check_path"`
+		// Runtime versions: nil keeps the value, "" means automatic.
+		GoVersion   *string `json:"go_version"`
+		NodeVersion *string `json:"node_version"`
+		PHPVersion  *string `json:"php_version"`
 		// InstallationID: nil keeps the current value; 0 re-resolves it.
 		InstallationID *int64 `json:"github_installation_id"`
 	}
@@ -592,6 +597,25 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.BuildTarget = buildTarget
+	}
+	for _, f := range []struct {
+		in   *string
+		out  *string
+		norm func(string) (string, error)
+	}{
+		{req.GoVersion, &p.GoVersion, runtimever.NormalizeGo},
+		{req.NodeVersion, &p.NodeVersion, runtimever.NormalizeNode},
+		{req.PHPVersion, &p.PHPVersion, runtimever.NormalizePHP},
+	} {
+		if f.in == nil {
+			continue
+		}
+		v, err := f.norm(*f.in)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		*f.out = v
 	}
 	if req.HealthCheckPath != nil {
 		hp := strings.TrimSpace(*req.HealthCheckPath)

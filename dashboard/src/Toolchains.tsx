@@ -9,6 +9,8 @@ export interface Toolchain {
   source: string;
   state: 'ready' | 'missing' | 'installing' | 'failed';
   error: string;
+  /** Other versions installed for projects that asked for them. */
+  versions?: string[];
 }
 
 const LABELS: Record<Toolchain['name'], { title: string; usedBy: string }> = {
@@ -70,7 +72,9 @@ export default function Toolchains({ confirm }: Props) {
       <p className="muted">
         Bahasa dan alat build yang dipakai project. Yang belum terpasang dipasang otomatis saat deploy pertama yang
         membutuhkannya; di sini kamu bisa memasangnya lebih dulu. Unduhan memakai versi tetap yang diverifikasi checksum
-        dan disimpan di <code>/opt/arvedeploy-toolchain</code>, tanpa mengubah paket sistem.
+        dan disimpan di <code>/opt/arvedeploy-toolchain</code>, tanpa mengubah paket sistem. Proyek yang meminta versi
+        lain (lewat <code>go.mod</code>, <code>.nvmrc</code>, <code>package.json</code> atau pengaturan proyek) mendapat
+        versi itu di samping versi utama, juga dicek dengan checksum resmi.
       </p>
       {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
       {!items ? <p className="muted">Memuat…</p> : (
@@ -91,6 +95,9 @@ export default function Toolchains({ confirm }: Props) {
                 <td>
                   {t.version || '-'}
                   {t.source === 'system' && <div className="muted small">dari sistem ({t.path})</div>}
+                  {t.versions && t.versions.length > 0 && (
+                    <div className="muted small">versi lain untuk proyek: {t.versions.join(', ')}</div>
+                  )}
                 </td>
                 <td className="muted small">{LABELS[t.name]?.usedBy}</td>
                 <td>

@@ -273,6 +273,27 @@ arvedeploy toolchain
 arvedeploy toolchain install php
 ```
 
+### Versi per proyek
+
+Setiap proyek bisa memakai versi Go, Node.js, dan PHP sendiri. Saat build,
+ARVEDEPLOY memilih versi begini:
+
+| Runtime | Otomatis | Manual (Pengaturan build) |
+|---|---|---|
+| Go | baris `toolchain` atau `go` di `go.mod`, hanya bila lebih baru dari versi server | versi tepat, mis. `1.22.5` |
+| Node.js | `.nvmrc` / `.node-version` (angka, `lts/*`, `lts/iron`, `node`), lalu `engines.node` di `package.json` | `18`, `20.11`, atau `22.11.0` (minimal 16) |
+| PHP | tidak ada; bawaan server | versi FrankenPHP, mis. `1.12.2` (versi PHP ikut FrankenPHP) |
+
+Versi bawaan server dipakai selama memenuhi permintaan repo, jadi proyek lama
+tanpa pengaturan tidak berubah. Versi lain diunduh saat deploy pertama yang
+membutuhkannya ke `/opt/arvedeploy-toolchain/versions/<nama>-<versi>` dan
+dicek dengan checksum resmi: `.sha256` dari dl.google.com untuk Go,
+`SHASUMS256.txt` dari nodejs.org untuk Node.js, dan digest aset rilis GitHub
+untuk FrankenPHP. Versi yang tidak ada atau checksum yang tidak cocok
+menggagalkan build dengan pesan jelas. Baris `arvedeploy: ...` di log build
+menyebut versi yang dipilih dan alasannya. Tab **Toolchain** menampilkan
+versi lain yang sudah terpasang.
+
 ## Troubleshooting
 
 | Gejala | Penyebab umum |

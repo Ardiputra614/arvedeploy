@@ -139,6 +139,9 @@ Preset yang belum didukung ditolak di boundary API agar tidak ada project yang
 dibuat lalu gagal jauh di worker. Endpoint tambahan: `GET /api/v1/toolchains`,
 `POST /api/v1/toolchains/{name}/install` (owner), `GET|POST
 /api/v1/projects/{id}/database` (database MariaDB atau PostgreSQL per project, hanya bila diminta; body POST `{"engine": "mariadb"|"postgres"}`).
+`PATCH /api/v1/projects/{id}` juga menerima `go_version`, `node_version`, dan
+`php_version` (string; kosong = otomatis atau bawaan server; PHP diisi versi
+FrankenPHP).
 
 ## 10. Resource controls
 - Cgroup/container memory, CPU, PID limit untuk container.

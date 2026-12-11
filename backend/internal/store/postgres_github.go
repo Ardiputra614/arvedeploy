@@ -24,7 +24,7 @@ func (s *PostgresStore) GetUserByGitHubID(ctx context.Context, githubID int64) (
 }
 
 func (s *PostgresStore) ListProjectsByRepoBranch(ctx context.Context, repoFullName, branch string) ([]models.Project, error) {
-	const q = `SELECT p.id, p.name, p.slug, COALESCE(p.repository_id, ''), p.repo_full_name, p.branch, p.preset, p.status, p.health_check_path, p.health_check_status, p.retention_count, p.output_dir, p.build_target, p.github_installation_id, p.created_at, p.updated_at
+	const q = `SELECT p.id, p.name, p.slug, COALESCE(p.repository_id, ''), p.repo_full_name, p.branch, p.preset, p.status, p.health_check_path, p.health_check_status, p.retention_count, p.output_dir, p.build_target, p.go_version, p.node_version, p.php_version, p.github_installation_id, p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN repositories r ON p.repository_id = r.id
 		WHERE (p.repo_full_name = $1 OR r.owner || '/' || r.name = $1)

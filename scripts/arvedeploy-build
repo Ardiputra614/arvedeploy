@@ -18,7 +18,17 @@ GO_BIN="${ARVEDEPLOY_GO_BIN:-go}"
 BUILDS_ROOT="${ARVEDEPLOY_BUILDS_ROOT:-/var/lib/arvedeploy/builds}"
 APP_GROUP="arvedeploy-apps"
 TOOLCHAIN_DIR="${ARVEDEPLOY_TOOLCHAIN_DIR:-/opt/arvedeploy-toolchain}"
-BUILD_PATH="${TOOLCHAIN_DIR}/go/bin:${TOOLCHAIN_DIR}/node/bin:${TOOLCHAIN_DIR}/php/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+# The pinned toolchains. "run" switches one to
+# ${TOOLCHAIN_DIR}/versions/<name>-<version> when the worker asks for another
+# version (go=, node=, php= arguments); the app launchers written below keep
+# the toolchain the release was built with.
+GO_HOME="${TOOLCHAIN_DIR}/go"
+NODE_HOME="${TOOLCHAIN_DIR}/node"
+PHP_HOME="${TOOLCHAIN_DIR}/php"
+set_build_path() {
+  BUILD_PATH="${GO_HOME}/bin:${NODE_HOME}/bin:${PHP_HOME}/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+}
+set_build_path
 COMPOSER_BIN="${ARVEDEPLOY_COMPOSER_BIN:-composer}"
 CURL_BIN="${ARVEDEPLOY_CURL_BIN:-curl}"
 PHP_BIN="${ARVEDEPLOY_PHP_BIN:-php}"
@@ -318,6 +328,66 @@ validate_build_target() {
   esac
 }
 
+# run's optional go=, node= and php= arguments: an exact version the
+# toolchain helper installs next to the pinned one.
+parse_version_arg() {
+  key="${1%%=*}" val="${1#*=}"
+  case "${key}" in
+    go) printf '%s' "${val}" | grep -Eq '^1\.[0-9]{1,3}(\.[0-9]{1,3})?$' || fail "invalid Go version: ${val}"
+        GO_VERSION="${val}"; GO_HOME="${TOOLCHAIN_DIR}/versions/go-${val}" ;;
+    node) printf '%s' "${val}" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' || fail "invalid Node.js version: ${val}"
+        NODE_VERSION="${val}"; NODE_HOME="${TOOLCHAIN_DIR}/versions/node-${val}" ;;
+    php) printf '%s' "${val}" | grep -Eq '^1\.[0-9]{1,3}\.[0-9]{1,3}$' || fail "invalid FrankenPHP version: ${val}"
+        PHP_VERSION="${val}"; PHP_HOME="${TOOLCHAIN_DIR}/versions/php-${val}" ;;
+    *) fail "unknown run option: $1" ;;
+  esac
+  set_build_path
+}
+
+# ensure_tool <go|node|php>: install the toolchain this build uses, if missing.
+ensure_tool() {
+  case "$1" in
+    go) v="${GO_VERSION}" ;;
+    node) v="${NODE_VERSION}" ;;
+    php) v="${PHP_VERSION}" ;;
+  esac
+  if [ -n "${v}" ]; then
+    "${TOOLCHAIN_HELPER}" ensure-version "$1" "${v}" >&2
+  else
+    "${TOOLCHAIN_HELPER}" ensure "$1" >&2
+  fi
+}
+
+# repo_file <relative path>: print a repository file (at most 64 KiB) only
+# when it is a regular file inside the workspace. hints runs as root, so a
+# symlink must never lead it out of the checkout.
+repo_file() {
+  f="${WORKSPACE}/$1"
+  [ -f "${f}" ] && [ ! -L "${f}" ] || return 0
+  real="$(realpath -e "${f}" 2>/dev/null)" || return 0
+  case "${real}" in "${WORKSPACE}"/*) ;; *) return 0 ;; esac
+  head -c 65536 "${real}"
+}
+
+# hint_value: keep a hint short and plain for the worker to parse.
+hint_value() {
+  tr -d '\r' | head -n 1 | tr -cd 'A-Za-z0-9.*^~<>=|/ _+-' | cut -c1-80 | sed 's/^ *//; s/ *$//'
+}
+
+# find_go_mod <package dir>: the nearest folder with go.mod at or above the
+# package, inside the workspace. Prints nothing when there is none.
+find_go_mod() {
+  go_dir="$1"
+  while :; do
+    if [ -f "${go_dir}/go.mod" ]; then
+      printf '%s' "${go_dir}"
+      return 0
+    fi
+    [ "${go_dir}" != "${WORKSPACE}" ] || return 0
+    go_dir="$(dirname "${go_dir}")"
+  done
+}
+
 command="${1:-}"
 [ -n "${command}" ] || fail "missing command"
 shift || true
@@ -358,12 +428,70 @@ case "${command}" in
     prepare_workspace
     [ "$4" = "-" ] || rm -f -- "$4"
     ;;
-  run)
-    [ "$#" -eq 4 ] || fail "usage: run <workspace> <react-static|go-binary|nextjs-node|laravel|wordpress> <output-dir> <build-target>"
+  hints)
+    # Version hints from the checkout, for the worker to choose toolchains:
+    # go.mod's go and toolchain lines, .nvmrc or .node-version, and
+    # package.json's engines.node. One key=value per line.
+    [ "$#" -eq 4 ] || fail "usage: hints <workspace> <preset> <output-dir> <build-target>"
     WORKSPACE="$(canonical_workspace "$1")"
     preset="$2"
     output_dir="$3"
     build_target="$4"
+    node_dir=""
+    case "${preset}" in
+      go-binary)
+        validate_build_target "${build_target}"
+        go_target="${build_target#./}"
+        [ "${go_target}" != "." ] || go_target=""
+        go_pkg="${WORKSPACE}${go_target:+/${go_target}}"
+        if [ -d "${go_pkg}" ]; then
+          go_mod="$(find_go_mod "${go_pkg}")"
+          if [ -n "${go_mod}" ]; then
+            rel="${go_mod#"${WORKSPACE}"}"
+            rel="${rel#/}"
+            mod="$(repo_file "${rel:+${rel}/}go.mod")"
+            printf 'go=%s\n' "$(printf '%s\n' "${mod}" | sed -n 's|^[[:space:]]*go[[:space:]][[:space:]]*\([0-9][0-9A-Za-z.]*\).*|\1|p' | hint_value)"
+            printf 'go_toolchain=%s\n' "$(printf '%s\n' "${mod}" | sed -n 's|^[[:space:]]*toolchain[[:space:]][[:space:]]*go\([0-9][0-9A-Za-z.]*\).*|\1|p' | hint_value)"
+          fi
+        fi
+        if [ -n "${output_dir}" ]; then
+          validate_relative_dir "${output_dir}"
+          node_dir="$(dirname "${output_dir}")"
+          [ "${node_dir}" != "." ] || node_dir=""
+        else
+          exit 0
+        fi
+        ;;
+      react-static|nextjs-node|laravel|wordpress) ;;
+      *) fail "unsupported build preset: ${preset}" ;;
+    esac
+    prefix="${node_dir:+${node_dir}/}"
+    if [ -n "$(repo_file "${prefix}package.json" | head -c 1)" ]; then
+      printf 'package_json=1\n'
+    fi
+    nvmrc=""
+    for f in "${prefix}.nvmrc" "${prefix}.node-version" .nvmrc .node-version; do
+      nvmrc="$(repo_file "${f}" | sed 's/#.*//' | grep -v '^[[:space:]]*$' | hint_value)"
+      [ -z "${nvmrc}" ] || break
+    done
+    printf 'node_file=%s\n' "${nvmrc}"
+    engines="$(repo_file "${prefix}package.json" | tr -d '\r\n\t' \
+      | grep -o '"engines"[[:space:]]*:[[:space:]]*{[^}]*}' | head -n 1 \
+      | grep -o '"node"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 \
+      | sed 's/^"node"[[:space:]]*:[[:space:]]*"//; s/"$//' | hint_value)"
+    printf 'node_engines=%s\n' "${engines}"
+    ;;
+  run)
+    [ "$#" -ge 4 ] && [ "$#" -le 7 ] || fail "usage: run <workspace> <react-static|go-binary|nextjs-node|laravel|wordpress> <output-dir> <build-target> [go=V] [node=V] [php=V]"
+    WORKSPACE="$(canonical_workspace "$1")"
+    preset="$2"
+    output_dir="$3"
+    build_target="$4"
+    shift 4
+    GO_VERSION="" NODE_VERSION="" PHP_VERSION=""
+    for opt in "$@"; do
+      parse_version_arg "${opt}"
+    done
     case "${preset}" in
       react-static)
         validate_relative_dir "${output_dir}"
@@ -397,13 +525,13 @@ case "${command}" in
     if [ "$(id -u)" -eq 0 ] && [ -x "${TOOLCHAIN_HELPER}" ]; then
       case "${preset}" in
         go-binary)
-          "${TOOLCHAIN_HELPER}" ensure go >&2
-          [ -z "${output_dir}" ] || "${TOOLCHAIN_HELPER}" ensure node >&2
+          ensure_tool go
+          [ -z "${output_dir}" ] || ensure_tool node
           ;;
-        react-static|nextjs-node) "${TOOLCHAIN_HELPER}" ensure node >&2 ;;
+        react-static|nextjs-node) ensure_tool node ;;
         laravel|wordpress)
-          "${TOOLCHAIN_HELPER}" ensure php >&2
-          [ ! -f "${WORKSPACE}/package.json" ] || "${TOOLCHAIN_HELPER}" ensure node >&2
+          ensure_tool php
+          [ ! -f "${WORKSPACE}/package.json" ] || ensure_tool node
           ;;
       esac
     fi
@@ -539,7 +667,7 @@ cd "\$(dirname "\$0")" || exit 1
 export HOSTNAME=127.0.0.1
 export NODE_ENV=production
 export NEXT_TELEMETRY_DISABLED=1
-export PATH="${TOOLCHAIN_DIR}/node/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="${NODE_HOME}/bin:/usr/local/bin:/usr/bin:/bin"
 exec node server.js
 LAUNCHER
       chmod 0755 "${WORKSPACE}/out/app/start"
@@ -588,8 +716,8 @@ CADDY
 set -e
 cd "\$(dirname "\$0")" || exit 1
 REL_ID="\$(basename "\$(pwd)")"
-export PATH="${TOOLCHAIN_DIR}/php/bin:/usr/local/bin:/usr/bin:/bin"
-export PHP_BINARY="${TOOLCHAIN_DIR}/php/bin/php"
+export PATH="${PHP_HOME}/bin:/usr/local/bin:/usr/bin:/bin"
+export PHP_BINARY="${PHP_HOME}/bin/php"
 : "\${HOME:?HOME must be the project state directory}"
 S="\${HOME}/laravel"
 C="\${S}/releases/\${REL_ID}"
@@ -778,8 +906,8 @@ CADDY
 # in the project state directory (\$HOME), shared by releases.
 set -e
 cd "\$(dirname "\$0")" || exit 1
-export PATH="${TOOLCHAIN_DIR}/php/bin:/usr/local/bin:/usr/bin:/bin"
-export PHP_BINARY="${TOOLCHAIN_DIR}/php/bin/php"
+export PATH="${PHP_HOME}/bin:/usr/local/bin:/usr/bin:/bin"
+export PHP_BINARY="${PHP_HOME}/bin/php"
 : "\${HOME:?HOME must be the project state directory}"
 S="\${HOME}/wordpress"
 mkdir -p "\${S}/uploads"
@@ -837,16 +965,7 @@ LAUNCHER
       [ "${go_target}" != "." ] || go_target=""
       go_pkg="${WORKSPACE}${go_target:+/${go_target}}"
       [ -d "${go_pkg}" ] || fail "Go package ${build_target} not found in the repository"
-      go_mod=""
-      go_dir="${go_pkg}"
-      while :; do
-        if [ -f "${go_dir}/go.mod" ]; then
-          go_mod="${go_dir}"
-          break
-        fi
-        [ "${go_dir}" != "${WORKSPACE}" ] || break
-        go_dir="$(dirname "${go_dir}")"
-      done
+      go_mod="$(find_go_mod "${go_pkg}")"
       if [ -z "${go_mod}" ]; then
         found="$(cd "${WORKSPACE}" && find . -maxdepth 3 -name go.mod -not -path './.cache/*' -not -path '*/vendor/*' 2>/dev/null | head -n 3 | sed 's|/go.mod$||; s|^\./||' | tr '\n' ' ')"
         if [ -n "${found}" ]; then

@@ -74,6 +74,10 @@ export interface Project {
   output_dir?: string;
   build_target?: string;
   github_installation_id?: number;
+  /** Runtime versions chosen for this project; empty means automatic. */
+  go_version?: string;
+  node_version?: string;
+  php_version?: string;
   created_at?: string;
 }
 
