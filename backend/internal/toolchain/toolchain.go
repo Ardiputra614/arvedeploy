@@ -219,3 +219,51 @@ func (m *Manager) DropDatabase(ctx context.Context, appKey string) error {
 	}
 	return nil
 }
+
+// ErrPostgresMissing means PostgreSQL is not installed or not running.
+var ErrPostgresMissing = errors.New("PostgreSQL is not running")
+
+// CreatePostgresDatabase creates (or resets the password of) the project's
+// PostgreSQL database and its own login role in the server's PostgreSQL.
+func (m *Manager) CreatePostgresDatabase(ctx context.Context, appKey string) (*DBCredentials, error) {
+	bin := m.DBBin
+	if bin == "" {
+		bin = "/usr/local/sbin/arvedeploy-db"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	out, err := m.exec(ctx, bin, "pg-create", appKey)
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(msg, "not installed") || strings.Contains(msg, "not running") {
+			return nil, ErrPostgresMissing
+		}
+		return nil, fmt.Errorf("create postgres database: %w: %s", err, msg)
+	}
+	var c DBCredentials
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &c); err != nil || c.Database == "" || c.Password == "" || c.Port <= 0 {
+		return nil, errors.New("create postgres database: unexpected helper output")
+	}
+	return &c, nil
+}
+
+// DropPostgresDatabase deletes the project's PostgreSQL database and role.
+// Used only when a project is deleted together with its data.
+func (m *Manager) DropPostgresDatabase(ctx context.Context, appKey string) error {
+	bin := m.DBBin
+	if bin == "" {
+		bin = "/usr/local/sbin/arvedeploy-db"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	out, err := m.exec(ctx, bin, "pg-drop", appKey)
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(msg, "not installed") || strings.Contains(msg, "not running") {
+			return ErrPostgresMissing
+		}
+		return fmt.Errorf("drop postgres database: %w: %s", err, msg)
+	}
+	return nil
+}

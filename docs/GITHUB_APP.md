@@ -227,7 +227,7 @@ Bila repo tidak punya `wp-config.php`, ARVEDEPLOY membuatnya dari Environment: `
 Langkah:
 
 1. Buat project WordPress (health check default `/arvedeploy-health.php`).
-2. Environment → **Buat database** (lihat di bawah), lalu deploy ulang.
+2. Environment → **Database project** → **Buat database** (lihat di bawah), lalu deploy ulang.
 3. Buka domain project dan selesaikan instalasi WordPress.
 
 Perilaku:
@@ -237,18 +237,32 @@ Perilaku:
 - WP-Cron dijalankan launcher setiap menit (satu per project), bukan dari kunjungan halaman. `ARV_WP_CRON=0` untuk mematikan.
 - `wp-config.php`, launcher, dan file konfigurasi build tidak bisa diakses dari web.
 
-## 9. Database MariaDB per project
+## 9. Database per project (MariaDB atau PostgreSQL)
 
-Untuk project Laravel dan WordPress, halaman **Environment** punya tombol **Buat database**:
+Database hanya dibuat bila kamu memilihnya: di kolom **Database** saat membuat
+proyek, atau nanti di Environment → **Database project**. Proyek tanpa pilihan
+ini tidak mendapat database apa pun.
 
-- Bila MariaDB belum ada, ARVEDEPLOY memasangnya dari paket Ubuntu (listen hanya di localhost), lalu membuat database otomatis setelah selesai.
-- Setiap project mendapat database dan user sendiri (`arv_<project>`) dengan password acak; user hanya bisa mengakses database-nya.
-- Kredensial disimpan terenkripsi sebagai `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`. Deploy ulang agar aplikasi memakainya.
-- Menekan tombol lagi tidak mereset password yang sedang dipakai.
+- **MariaDB (MySQL):** server MariaDB tidak lagi dipasang otomatis. Pasang dulu
+  dari menu **Toolchain** (listen hanya di localhost). Kredensial disimpan
+  terenkripsi sebagai `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`,
+  `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`. Menekan tombol lagi tidak mereset
+  password yang sedang dipakai. Database MariaDB yang sudah ada tetap berjalan.
+- **PostgreSQL:** dibuat di server PostgreSQL yang dipakai ARVEDEPLOY sendiri.
+  Kredensial disimpan terenkripsi sebagai satu variabel `DATABASE_URL`
+  (`postgres://arv_<project>:...@127.0.0.1:5432/arv_<project>?sslmode=disable`).
+  Bila proyek sudah punya `DATABASE_URL` sendiri, ARVEDEPLOY tidak menimpanya;
+  hapus dulu variabel itu bila ingin memakai database dari ARVEDEPLOY.
+- Setiap project mendapat database dan user sendiri (`arv_<project>`) dengan
+  password acak. User itu tidak punya hak superuser dan tidak bisa membuka
+  database project lain maupun database ARVEDEPLOY.
+- Deploy ulang agar aplikasi memakai variabel barunya.
+- **Hapus proyek** dengan opsi data dicentang ikut menghapus database ini. Database
+  yang ditunjuk `DATABASE_URL` milikmu sendiri tidak pernah dihapus.
 
-Untuk database di server lain, isi sendiri variabel `DB_*` di Environment.
+Untuk database di server lain, isi sendiri variabel `DB_*` atau `DATABASE_URL` di Environment.
 
-Backup: `arvedeploy backup` ikut mencadangkan database MariaDB project (`arv_*`) beserta user-nya, dan state aplikasi (upload, storage, SQLite, key) di `/var/lib/arvedeploy/apps`. `arvedeploy restore FILE` memulihkan semuanya (MariaDB dipasang dulu bila belum ada). Database lain di server MariaDB yang sama tidak disentuh. SQLite disalin saat aplikasi berjalan; untuk data penting gunakan MariaDB.
+Backup: `arvedeploy backup` ikut mencadangkan database MariaDB dan PostgreSQL project (`arv_*`) beserta user-nya, dan state aplikasi (upload, storage, SQLite, key) di `/var/lib/arvedeploy/apps`. `arvedeploy restore FILE` memulihkan semuanya (MariaDB dipasang dulu bila belum ada). Database lain di server MariaDB yang sama tidak disentuh. SQLite disalin saat aplikasi berjalan; untuk data penting gunakan MariaDB.
 
 ## 10. Toolchain
 

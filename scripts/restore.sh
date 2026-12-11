@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Restore ARVEDEPLOY metadata, config, application state and per-project
-# MariaDB databases from an encrypted backup archive.
+# MariaDB and PostgreSQL databases from an encrypted backup archive.
 #
 #   ARVEDEPLOY_BACKUP_PASSPHRASE=... restore.sh --verify <archive>   # check only, changes nothing
 #   ARVEDEPLOY_BACKUP_PASSPHRASE=... restore.sh <archive>            # restore
@@ -67,6 +67,9 @@ if [[ "${VERIFY_ONLY}" -eq 1 ]]; then
   if [[ -f "${WORK_DIR}/mariadb_apps.sql" ]]; then
     echo "mariadb databases: $(grep -c '^CREATE DATABASE' "${WORK_DIR}/mariadb_apps.sql")"
   fi
+  if [[ -d "${WORK_DIR}/postgres_apps" ]]; then
+    echo "postgresql databases: $(find "${WORK_DIR}/postgres_apps" -name 'arv_*.dump' | wc -l)"
+  fi
   echo "Backup verified: ${ARCHIVE_PATH}"
   exit 0
 fi
@@ -74,6 +77,10 @@ fi
 if [[ -f "${WORK_DIR}/apps_state.tar.gz" ]]; then
   tar -tzf "${WORK_DIR}/apps_state.tar.gz" > /dev/null || { echo "Error: apps_state.tar.gz is damaged." >&2; exit 1; }
 fi
+for dump in "${WORK_DIR}"/postgres_apps/arv_*.dump; do
+  [[ -e "${dump}" ]] || continue
+  pg_restore --list "${dump}" > /dev/null || { echo "Error: $(basename "${dump}") is not a valid dump." >&2; exit 1; }
+done
 if [[ -f "${WORK_DIR}/mariadb_apps.sql" ]] && ! command -v mariadb >/dev/null 2>&1; then
   # The databases need a server; install it the same way the dashboard does.
   /usr/local/sbin/arvedeploy-toolchain ensure mariadb || { echo "Error: MariaDB is needed to restore app databases." >&2; exit 1; }
@@ -103,6 +110,19 @@ fi
 if [[ -f "${WORK_DIR}/mariadb_apps.sql" ]]; then
   mariadb --protocol=socket -u root < "${WORK_DIR}/mariadb_apps.sql"
   [[ ! -f "${WORK_DIR}/mariadb_users.sql" ]] || mariadb --protocol=socket -u root < "${WORK_DIR}/mariadb_users.sql"
+fi
+
+if [[ -d "${WORK_DIR}/postgres_apps" ]]; then
+  # Roles first, so each database comes back owned by its own project role.
+  [[ ! -f "${WORK_DIR}/postgres_apps/roles.sql" ]] || \
+    su - postgres -c "psql -X -q -v ON_ERROR_STOP=1 -d postgres" < "${WORK_DIR}/postgres_apps/roles.sql"
+  for dump in "${WORK_DIR}"/postgres_apps/arv_*.dump; do
+    [[ -e "${dump}" ]] || continue
+    db="$(basename "${dump}" .dump)"
+    [[ "${db}" =~ ^arv_[a-z0-9_]+$ ]] || continue
+    su - postgres -c "psql -X -q -d postgres -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid()\"" > /dev/null
+    su - postgres -c "pg_restore --clean --if-exists --create -d postgres" < "${dump}"
+  done
 fi
 
 echo "Restore completed successfully from ${ARCHIVE_PATH}"

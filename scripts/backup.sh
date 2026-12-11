@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Encrypted backup of PostgreSQL metadata, /etc/arvedeploy, the active
 # release list, application state (uploads, storage, SQLite, generated keys)
-# and the per-project MariaDB databases, with 7-day retention.
+# and the per-project MariaDB and PostgreSQL databases, with 7-day retention.
 BACKUP_DIR="${ARVEDEPLOY_BACKUP_DIR:-/var/backups/arvedeploy}"
 DB_NAME="${ARVEDEPLOY_DB_NAME:-arvedeploy}"
 ETC_DIR="${ARVEDEPLOY_ETC_DIR:-/etc/arvedeploy}"
@@ -57,6 +57,27 @@ if command -v mariadb >/dev/null 2>&1 && mariadb-admin --protocol=socket ping >/
       echo "FLUSH PRIVILEGES;"
     } > "${WORK_DIR}/mariadb_users.sql"
   fi
+fi
+
+# Per-project PostgreSQL databases (arv_*) and their roles, made by
+# arvedeploy-db pg-create. Roles keep their password hash so the
+# DATABASE_URL stored in the metadata keeps working after a restore.
+mapfile -t PG_APP_DBS < <(su - postgres -c "psql -X -At -d postgres" <<'SQL'
+SELECT datname FROM pg_database WHERE datname LIKE 'arv\_%' AND NOT datistemplate ORDER BY 1;
+SQL
+)
+if [[ "${#PG_APP_DBS[@]}" -gt 0 ]]; then
+  mkdir -p "${WORK_DIR}/postgres_apps"
+  su - postgres -c "psql -X -At -v ON_ERROR_STOP=1 -d postgres" > "${WORK_DIR}/postgres_apps/roles.sql" <<'SQL'
+SELECT format('DO $r$BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %L) THEN CREATE ROLE %I; END IF; END$r$;', rolname, rolname)
+    || format(' ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 50 PASSWORD %L;', rolname, rolpassword)
+FROM pg_authid WHERE rolname LIKE 'arv\_%' ORDER BY rolname;
+SQL
+  for db in "${PG_APP_DBS[@]}"; do
+    [[ "${db}" =~ ^arv_[a-z0-9_]+$ ]] || continue
+    su - postgres -c "pg_dump -Fc --create $(printf '%q' "${db}")" > "${WORK_DIR}/postgres_apps/${db}.dump"
+    pg_restore --list "${WORK_DIR}/postgres_apps/${db}.dump" > /dev/null
+  done
 fi
 
 printf 'created_at=%s\ndb_name=%s\n' "${TIMESTAMP}" "${DB_NAME}" > "${WORK_DIR}/BACKUP_INFO"

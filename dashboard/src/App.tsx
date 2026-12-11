@@ -349,8 +349,9 @@ export default function App() {
       appMode={appMode}
       canInstall={appMode && canManageGitHub}
       onInstall={() => void startAppInstall().catch((e) => setError((e as Error).message))}
-      onCreated={async (p) => {
+      onCreated={async (p, warning) => {
         setShowNew(false);
+        if (warning) setNotice(warning);
         openProject(p.id, 'logs');
       }}
     />

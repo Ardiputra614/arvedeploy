@@ -27,6 +27,9 @@ Backup berisi:
 - `mariadb_apps.sql` dan `mariadb_users.sql` — database MariaDB project
   (`arv_*`) beserta user dan grant-nya, bila MariaDB terpasang. Database lain di
   server MariaDB tidak ikut.
+- `postgres_apps/` — database PostgreSQL project (`arv_*`, satu `pg_dump -Fc`
+  per database) dan `roles.sql` berisi user-nya beserta hash password, sehingga
+  `DATABASE_URL` tetap berlaku setelah restore.
 
 Backup **tidak** berisi:
 
@@ -73,7 +76,7 @@ arvedeploy restore --verify /var/backups/arvedeploy/arvedeploy-backup-<timestamp
 
 Mode `--verify` mendekripsi arsip ke direktori sementara, memastikan
 `metadata.dump` bisa dibaca `pg_restore`, lalu menampilkan jumlah tabel, file
-konfigurasi, file state aplikasi, dan database MariaDB. Database dan `/etc/arvedeploy` tidak disentuh. Lakukan ini secara
+konfigurasi, file state aplikasi, serta database MariaDB dan PostgreSQL project. Database dan `/etc/arvedeploy` tidak disentuh. Lakukan ini secara
 berkala, karena backup yang tidak pernah dicek belum tentu bisa dipulihkan.
 
 Passphrase minimal 12 karakter. Backup memeriksa hasil `pg_dump` sebelum
@@ -82,8 +85,8 @@ tidak pernah terlihat seperti arsip valid.
 
 ## 3. Restore
 
-Restore menimpa database ARVEDEPLOY, `/etc/arvedeploy`, state aplikasi, dan
-database MariaDB project.
+Restore menimpa database ARVEDEPLOY, `/etc/arvedeploy`, state aplikasi, serta
+database MariaDB dan PostgreSQL project.
 
 ```bash
 arvedeploy restore /var/backups/arvedeploy/arvedeploy-backup-<timestamp>.tar.gz.enc
@@ -99,7 +102,8 @@ Perilaku script:
 4. Menyalin isi `etc_arvedeploy/` ke `/etc/arvedeploy/`.
 5. Bila ada: menghentikan proses aplikasi, mengganti isi
    `/var/lib/arvedeploy/apps` dengan state dari arsip, dan memuat database
-   MariaDB project (MariaDB dipasang dulu bila belum ada).
+   MariaDB project (MariaDB dipasang dulu bila belum ada). Database PostgreSQL
+   project dibuat ulang dari arsip bersama user dan hak aksesnya.
 6. Menyalakan kembali API dan worker, juga ketika langkah sebelumnya gagal.
 
 Setelah worker menyala, release aktif setiap project (Go, Next.js, Laravel,

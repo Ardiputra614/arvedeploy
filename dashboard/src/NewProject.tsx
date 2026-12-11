@@ -7,7 +7,8 @@ interface Props {
   appMode: boolean;
   canInstall: boolean;
   onInstall: () => void;
-  onCreated: (project: Project) => void | Promise<void>;
+  /** warning is set when the project was created but its database was not. */
+  onCreated: (project: Project, warning?: string) => void | Promise<void>;
 }
 
 /**
@@ -26,6 +27,7 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
   const [outputDir, setOutputDir] = useState('');
   const [buildTarget, setBuildTarget] = useState('');
   const [healthPath, setHealthPath] = useState('');
+  const [database, setDatabase] = useState<'' | 'mariadb' | 'postgres'>('');
   const [busy, setBusy] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [detected, setDetected] = useState<Detection | null | undefined>(undefined);
@@ -108,6 +110,17 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
           github_installation_id: repo?.installation_id || 0,
         }),
       });
+      // A database is created only when one was chosen, before the first
+      // deploy so the app starts with its connection variables.
+      let warning = '';
+      const engine = preset === 'react-static' ? '' : database;
+      if (engine) {
+        try {
+          await apiFetch(`/api/v1/projects/${project.id}/database`, { method: 'POST', body: JSON.stringify({ engine }) });
+        } catch (err) {
+          warning = `Project dibuat, tapi database belum: ${(err as Error).message}. Buat dari tab Environment.`;
+        }
+      }
       if (repoFullName) {
         await apiFetch(`/api/v1/projects/${project.id}/deployments`, {
           method: 'POST',
@@ -117,7 +130,8 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
       setRepo(null);
       setManualRepo('');
       setQuery('');
-      await onCreated(project);
+      setDatabase('');
+      await onCreated(project, warning || undefined);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -228,6 +242,16 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
             <label>Frontend (opsional)<input placeholder="frontend/dist" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></label>
           </>
         ) : null}
+        {preset !== 'react-static' && (
+          <label>
+            Database
+            <select value={database} onChange={(e) => setDatabase(e.target.value as '' | 'mariadb' | 'postgres')}>
+              <option value="">Tidak ada</option>
+              <option value="mariadb">MariaDB (MySQL)</option>
+              {preset !== 'wordpress' && <option value="postgres">PostgreSQL</option>}
+            </select>
+          </label>
+        )}
         <label>
           Health check
           <input placeholder={preset === 'wordpress' ? '/arvedeploy-health.php' : '/'} value={healthPath} onChange={(e) => setHealthPath(e.target.value)} />
@@ -248,7 +272,7 @@ export default function NewProject({ repos, appMode, canInstall, onInstall, onCr
         <p className="muted">
           Repo boleh berisi WordPress lengkap, atau hanya folder <code>wp-content</code> (tema/plugin): inti WordPress versi stabil
           terbaru diunduh saat deploy dan diverifikasi checksum. <code>wp-config.php</code> dibuat otomatis dari Environment
-          (<code>DB_*</code>). Setelah project dibuat, buka Environment → <strong>Buat database</strong>, lalu deploy ulang.
+          (<code>DB_*</code>): pilih Database MariaDB di atas, atau buat nanti di Environment lalu deploy ulang.
           Upload media disimpan permanen di luar release; instal plugin/update dari wp-admin dimatikan (lewat Git + deploy).
         </p>
       )}

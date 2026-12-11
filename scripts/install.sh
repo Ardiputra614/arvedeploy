@@ -385,7 +385,7 @@ DB_HELPER="/usr/local/sbin/arvedeploy-db"
 GITHUB_HELPER="/usr/local/sbin/arvedeploy-github"
 if [[ -n "${NGINX_BIN}" && -n "${SYSTEMCTL_BIN}" ]]; then
   cat > /etc/sudoers.d/arvedeploy-nginx <<EOF
-arvedeploy ALL=(root) NOPASSWD: ${NGINX_BIN} -t, ${SYSTEMCTL_BIN} reload nginx, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
+arvedeploy ALL=(root) NOPASSWD: ${NGINX_BIN} -t, ${SYSTEMCTL_BIN} reload nginx, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
 EOF
   chmod 0440 /etc/sudoers.d/arvedeploy-nginx
   if command -v visudo >/dev/null 2>&1; then
@@ -436,6 +436,10 @@ fi
 if ! su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='arvedeploy'\"" | grep -q 1; then
   su - postgres -c "psql -c \"CREATE DATABASE arvedeploy OWNER arvedeploy;\"" >/dev/null
 fi
+# Project databases (arv_*) live in this PostgreSQL too; only the arvedeploy
+# role (the owner) may connect to ARVEDEPLOY's own database.
+su - postgres -c "psql -q -c \"GRANT CONNECT, TEMPORARY ON DATABASE arvedeploy TO arvedeploy;\"" >/dev/null
+su - postgres -c "psql -q -c \"REVOKE CONNECT, TEMPORARY ON DATABASE arvedeploy FROM PUBLIC;\"" >/dev/null
 # Objects created by migrations must belong to the arvedeploy role the API
 # connects as. Earlier installers ran them as postgres, which left every table
 # owned by postgres and the API failing with "permission denied"; hand any such
