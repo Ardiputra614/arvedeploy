@@ -5,6 +5,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12)
+- Deploy ulang commit yang sama setelah deploy gagal tidak lagi memakai hasil
+  build lama bila pengaturan build berubah (preset, package Go, frontend).
+  Hasil build kini menyimpan sidik pengaturan build-nya; bila berbeda,
+  ARVEDEPLOY membangun ulang dari source. Artifact yang di-upload lewat API
+  tetap dipakai apa adanya.
+
 ### Added (2026-12)
 - Deteksi package Go memilih program server bila `cmd/` berisi beberapa
   program: yang membuka server HTTP dan membaca `PORT` didahulukan, lalu nama

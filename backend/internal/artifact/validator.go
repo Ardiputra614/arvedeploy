@@ -52,7 +52,15 @@ type Manifest struct {
 	SHA256        string               `json:"sha256"`
 	CreatedAt     string               `json:"created_at"`
 	Entrypoint    string               `json:"entrypoint"`
+	// BuildSettings fingerprints the project's build settings (preset, Go
+	// package, frontend folder) for artifacts built from source, so a staged
+	// build is not reused after those settings change.
+	BuildSettings string `json:"build_settings,omitempty"`
 }
+
+// UploadedMarker is written next to manifest.json when an artifact was
+// uploaded through the API rather than built from source on this server.
+const UploadedMarker = "uploaded"
 
 func ParseAndValidateManifest(data []byte, expectedProjectID string) (*Manifest, error) {
 	var m Manifest

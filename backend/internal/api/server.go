@@ -1890,6 +1890,13 @@ func (s *Server) handleUploadArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to store artifact manifest")
 		return
 	}
+	// Mark the artifact as uploaded so the worker deploys it as is, even for
+	// a project that also builds from its repository.
+	if err := os.WriteFile(filepath.Join(stagingDir, artifact.UploadedMarker), nil, 0o640); err != nil {
+		_ = os.RemoveAll(stagingDir)
+		writeError(w, http.StatusInternalServerError, "failed to store artifact manifest")
+		return
+	}
 	audID, _ := crypto.RandomHex(8)
 	_ = s.Store.RecordAudit(r.Context(), &models.AuditLog{ID: "aud_" + audID, ActorID: actorID, Action: "artifact.upload", ResourceType: "project", ResourceID: project.ID, MetadataJSON: fmt.Sprintf(`{"commit_sha":%q}`, manifest.CommitSHA), CreatedAt: time.Now().UTC()})
 	writeJSON(w, http.StatusCreated, map[string]string{
