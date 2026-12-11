@@ -265,6 +265,7 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 		SHA256:        digest,
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		Entrypoint:    entrypoint,
+		BuildSettings: SettingsFingerprint(project),
 	}
 	data, err := json.Marshal(manifest)
 	if err != nil {

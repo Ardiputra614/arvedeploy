@@ -172,6 +172,13 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	// Read the staged artifact manifest (if present) before materialization so
 	// the declared entrypoint and preset survive into the release metadata.
 	staged, stagedErr := w.readStagedManifest(proj.ID, dep.CommitSHA)
+	if stagedErr == nil && proj.RepoFullName != "" && !w.stagedMatchesSettings(proj, dep.CommitSHA, staged) {
+		// A build left from an earlier attempt at this commit (a failed
+		// deployment keeps its staging) was made with other build settings,
+		// such as another Go package or frontend folder. Build again.
+		logStep("info", "Build settings changed since this commit was last built; building again")
+		stagedErr = errStagedSettingsChanged
+	}
 	needsSource := proj.RepoFullName != "" && (stagedErr != nil || dep.TriggerType == "github_webhook")
 	if needsSource {
 		if w.Builder == nil {
@@ -388,6 +395,19 @@ func (w *Worker) revertOrClear(ctx context.Context, proj *models.Project, prevAc
 }
 
 // readStagedManifest loads the manifest stored alongside the uploaded artifact.
+var errStagedSettingsChanged = errors.New("staged artifact was built with other build settings")
+
+// stagedMatchesSettings reports whether a staged artifact can be deployed for
+// a project that builds from source: it was built with the project's current
+// build settings, or it was uploaded through the API.
+func (w *Worker) stagedMatchesSettings(proj *models.Project, commitSHA string, staged *artifact.Manifest) bool {
+	if staged.BuildSettings != "" {
+		return staged.BuildSettings == build.SettingsFingerprint(proj)
+	}
+	_, err := os.Stat(filepath.Join(w.Runtime.ReleasesDir, proj.ID, "staging", commitSHA, artifact.UploadedMarker))
+	return err == nil
+}
+
 func (w *Worker) readStagedManifest(projectID, commitSHA string) (*artifact.Manifest, error) {
 	path := filepath.Join(w.Runtime.ReleasesDir, projectID, "staging", commitSHA, "manifest.json")
 	data, err := os.ReadFile(path)

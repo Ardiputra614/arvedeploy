@@ -1,6 +1,8 @@
 package build
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -127,4 +129,20 @@ func repoURL(repoFullName string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("https://github.com/%s.git", repoFullName), nil
+}
+
+// SettingsFingerprint identifies the build settings that change what a
+// source build produces. A staged artifact is reused only when it was built
+// with the same fingerprint as the project has now.
+func SettingsFingerprint(p *models.Project) string {
+	target, err := NormalizeBuildTarget(p.Preset, p.BuildTarget)
+	if err != nil {
+		target = p.BuildTarget
+	}
+	output, err := NormalizeOutputDir(p.Preset, p.OutputDir)
+	if err != nil {
+		output = p.OutputDir
+	}
+	sum := sha256.Sum256([]byte("v1\x00" + string(p.Preset) + "\x00" + target + "\x00" + output))
+	return hex.EncodeToString(sum[:])
 }
