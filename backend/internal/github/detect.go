@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -97,7 +98,7 @@ func (c *Client) DetectRepo(ctx context.Context, token, owner, name, ref string)
 	if err != nil {
 		return nil, err
 	}
-	in := RepoFiles{Root: map[string]string{}, Files: map[string]string{}}
+	in := RepoFiles{Root: map[string]string{}, Files: map[string]string{}, RepoName: name}
 	for _, e := range root {
 		in.Root[e.Name] = e.Type
 	}
@@ -130,6 +131,10 @@ func (c *Client) DetectRepo(ctx context.Context, token, owner, name, ref string)
 				}
 			}
 		}
+		in.CmdMain = c.readCmdMains(ctx, token, owner, name, ref, "", in.CmdDirs)
+	}
+	if in.Root["go.mod"] == "file" && in.Root["package.json"] != "file" {
+		c.findEmbeddedFrontend(ctx, token, owner, name, ref, &in)
 	}
 	d := DetectFrom(in)
 	if d == nil {
@@ -152,7 +157,7 @@ func (c *Client) detectMonorepo(ctx context.Context, token, owner, name, ref str
 		if err != nil {
 			continue
 		}
-		sub := RepoFiles{Root: map[string]string{}, Files: map[string]string{}}
+		sub := RepoFiles{Root: map[string]string{}, Files: map[string]string{}, RepoName: name}
 		for _, e := range list {
 			sub.Root[e.Name] = e.Type
 		}
@@ -167,6 +172,7 @@ func (c *Client) detectMonorepo(ctx context.Context, token, owner, name, ref str
 					}
 				}
 			}
+			sub.CmdMain = c.readCmdMains(ctx, token, owner, name, ref, dir+"/", sub.CmdDirs)
 		}
 		d := DetectFrom(sub)
 		if d == nil || d.Preset != "go-binary" {
@@ -204,6 +210,162 @@ type RepoFiles struct {
 	Root    map[string]string
 	Files   map[string]string
 	CmdDirs []string
+	// CmdMain is the main package source of each cmd/ program. It is read only
+	// when there are several programs, to tell the server apart from tools.
+	CmdMain map[string]string
+	// RepoName is the repository name, a hint when programs look alike.
+	RepoName string
+	// EmbeddedFrontend is a folder with a package.json build script and Go
+	// files (go:embed of its build output), so it must be built before Go.
+	EmbeddedFrontend string
+}
+
+// maxCmdMains bounds how many cmd/ programs detection reads.
+const maxCmdMains = 12
+
+// readCmdMains reads the main package of every program under base+"cmd/"
+// when there is more than one, so DetectFrom can pick the server.
+func (c *Client) readCmdMains(ctx context.Context, token, owner, name, ref, base string, dirs []string) map[string]string {
+	if len(dirs) < 2 {
+		return nil
+	}
+	out := map[string]string{}
+	for i, d := range dirs {
+		if i >= maxCmdMains {
+			break
+		}
+		dir := base + "cmd/" + d
+		if src, err := c.RepoFile(ctx, token, owner, name, dir+"/main.go", ref); err == nil {
+			out[d] = src
+			continue
+		}
+		list, err := c.RepoDir(ctx, token, owner, name, dir, ref)
+		if err != nil {
+			continue
+		}
+		reads := 0
+		for _, e := range list {
+			if e.Type != "file" || !strings.HasSuffix(e.Name, ".go") || strings.HasSuffix(e.Name, "_test.go") {
+				continue
+			}
+			if reads++; reads > 3 {
+				break
+			}
+			if src, err := c.RepoFile(ctx, token, owner, name, dir+"/"+e.Name, ref); err == nil && strings.Contains(src, "package main") {
+				out[d] += src + "\n"
+			}
+		}
+	}
+	return out
+}
+
+// findEmbeddedFrontend looks for a web folder next to a root go.mod that has a
+// package.json build script and Go files, i.e. a frontend the Go binary embeds.
+func (c *Client) findEmbeddedFrontend(ctx context.Context, token, owner, name, ref string, in *RepoFiles) {
+	for _, fe := range []string{"web", "frontend", "client", "ui"} {
+		if in.Root[fe] != "dir" {
+			continue
+		}
+		list, err := c.RepoDir(ctx, token, owner, name, fe, ref)
+		if err != nil {
+			continue
+		}
+		hasPkg, hasGo := false, false
+		for _, e := range list {
+			if e.Type != "file" {
+				continue
+			}
+			if e.Name == "package.json" {
+				hasPkg = true
+			}
+			if strings.HasSuffix(e.Name, ".go") && !strings.HasSuffix(e.Name, "_test.go") {
+				hasGo = true
+			}
+		}
+		if !hasPkg || !hasGo {
+			continue
+		}
+		pkg, err := c.RepoFile(ctx, token, owner, name, fe+"/package.json", ref)
+		if err != nil || parsePkg(pkg).Scripts["build"] == "" {
+			continue
+		}
+		in.Files[fe+"/package.json"] = pkg
+		in.EmbeddedFrontend = fe
+		return
+	}
+}
+
+var (
+	readsPortEnv = regexp.MustCompile(`["'\x60]PORT["'\x60]`)
+	servesHTTP   = regexp.MustCompile(`ListenAndServe|\bhttp\.Serve\(|\.Serve\(\s*\w+|\bnet\.Listen\(|\.Run\(\s*"|\.Start\(\s*"`)
+	windowsOnly  = regexp.MustCompile(`(?m)^//go:build\s+windows\s*$`)
+	healthLit    = regexp.MustCompile(`"(/healthz|/api/health|/health|/api/healthz)"`)
+)
+
+// serverNames are cmd/ names that usually hold the web server.
+var serverNames = map[string]bool{"server": true, "api": true, "web": true, "app": true, "http": true, "serve": true, "backend": true, "main": true}
+
+// toolWords are cmd/ name parts that usually mean a helper, not the server.
+var toolWords = []string{"windows", "darwin", "cli", "tool", "tools", "check", "migrate", "migration", "seed", "worker", "cron", "gen", "generate", "script", "bench", "debug"}
+
+type cmdChoice struct {
+	dir    string
+	score  int
+	port   bool
+	serves bool
+	health string
+}
+
+// scoreCmd rates how likely a cmd/ program is the deployable web server.
+func scoreCmd(dir, src, repo string) cmdChoice {
+	c := cmdChoice{dir: dir}
+	if src != "" {
+		if windowsOnly.MatchString(src) {
+			c.score -= 5
+		}
+		if servesHTTP.MatchString(src) {
+			c.serves = true
+			c.score += 2
+		}
+		if readsPortEnv.MatchString(src) {
+			c.port = true
+			c.score += 3
+		}
+		if m := healthLit.FindStringSubmatch(src); m != nil {
+			c.health = m[1]
+		}
+	}
+	name := strings.ToLower(dir)
+	if serverNames[name] || (repo != "" && name == strings.ToLower(repo)) {
+		c.score++
+	}
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
+		for _, w := range toolWords {
+			if part == w || (len(part) > len(w) && strings.HasSuffix(part, w)) {
+				c.score -= 2
+			}
+		}
+	}
+	return c
+}
+
+// pickCmd chooses the server among several cmd/ programs. ok is false when
+// the programs cannot be told apart, so the user is asked to choose.
+func pickCmd(dirs []string, mains map[string]string, repo string) (cmdChoice, bool) {
+	sorted := append([]string(nil), dirs...)
+	sort.Strings(sorted)
+	best := cmdChoice{dir: sorted[0], score: -1 << 30}
+	tie := false
+	for _, d := range sorted {
+		c := scoreCmd(d, mains[d], repo)
+		switch {
+		case c.score > best.score:
+			best, tie = c, false
+		case c.score == best.score:
+			tie = true
+		}
+	}
+	return best, !tie && best.score > 0
 }
 
 type packageJSON struct {
@@ -306,11 +468,42 @@ func DetectFrom(in RepoFiles) *Detection {
 			switch len(in.CmdDirs) {
 			case 1:
 				d.BuildTarget = "./cmd/" + in.CmdDirs[0]
+				if m := healthLit.FindStringSubmatch(in.CmdMain[in.CmdDirs[0]]); m != nil {
+					d.HealthCheckPath = m[1]
+				}
 			case 0:
 			default:
-				d.BuildTarget = "./cmd/" + in.CmdDirs[0]
-				d.Notes = append(d.Notes, "Ada beberapa program di cmd/; pilih package Go yang benar.")
+				pick, ok := pickCmd(in.CmdDirs, in.CmdMain, in.RepoName)
+				d.BuildTarget = "./cmd/" + pick.dir
+				if pick.health != "" {
+					d.HealthCheckPath = pick.health
+				}
+				if ok {
+					why := []string{}
+					if pick.serves {
+						why = append(why, "membuka server HTTP")
+					}
+					if pick.port {
+						why = append(why, "membaca PORT")
+					}
+					reason := "namanya paling cocok untuk server"
+					if len(why) > 0 {
+						reason = strings.Join(why, " dan ")
+					}
+					d.Notes = append(d.Notes, "Ada beberapa program di cmd/; dipilih cmd/"+pick.dir+" karena "+reason+". Ganti Package Go bila salah.")
+				} else {
+					d.Notes = append(d.Notes, "Ada beberapa program di cmd/; pilih package Go yang benar.")
+				}
 			}
+		}
+		if fe := in.EmbeddedFrontend; fe != "" {
+			out := "dist"
+			if pkgHas(in.Files[fe+"/package.json"], "react-scripts") {
+				out = "build"
+			}
+			d.OutputDir = fe + "/" + out
+			d.Framework = "Go + frontend (" + fe + "/)"
+			d.Notes = append(d.Notes, "Frontend "+fe+"/ di-build sebelum go build karena paket Go di dalamnya menanam hasil build-nya.")
 		}
 		d.Notes = append(d.Notes, "Server harus listen di port dari PORT (atau isi variabelnya di Environment dengan 127.0.0.1:${PORT}) dan menjawab health check dengan HTTP 200.")
 		return d
