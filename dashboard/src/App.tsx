@@ -266,6 +266,22 @@ export default function App() {
     }
   }
 
+  // Stop a queued or running deployment. The active release keeps serving; a
+  // running build or candidate process is stopped by the worker within a few
+  // seconds, so the list refreshes shortly after.
+  function stopDeployment(d: Deployment) {
+    const sha = /^[0-9a-f]{7,}$/i.test(d.commit_sha) ? d.commit_sha.slice(0, 7) : 'manual';
+    confirm(`Hentikan deploy ${sha}? Rilis yang aktif tetap berjalan.`, async () => {
+      try {
+        await apiFetch(`/api/v1/deployments/${d.id}/cancel`, { method: 'POST' });
+      } catch (e) {
+        setError((e as Error).message);
+      }
+      await loadDashboardData(d.project_id);
+      window.setTimeout(() => { void loadDashboardData(d.project_id); }, 3000);
+    });
+  }
+
   async function control(projectId: string, action: 'restart' | 'stop' | 'start') {
     setControlBusy(action);
     try {
@@ -473,6 +489,9 @@ export default function App() {
                     {controlBusy === 'start' ? 'Menjalankan…' : 'Jalankan'}
                   </button>
                 )}
+                {deployments[0] && !TERMINAL_STATUSES.includes(deployments[0].status) && (
+                  <button className="danger" onClick={() => stopDeployment(deployments[0])}>Stop deploy</button>
+                )}
                 {selectedProject.repo_full_name && (
                   <button className="primary" onClick={() => void redeploy(selectedProject.id)}>Deploy ulang</button>
                 )}
@@ -549,6 +568,9 @@ export default function App() {
                         <td className="muted small hide-sm">{timeAgo(d.started_at)}</td>
                         <td className="actions">
                           <button className="nav-btn small" onClick={() => { setLogDeploymentId(d.id); setTab('logs'); }}>Log</button>
+                          {!TERMINAL_STATUSES.includes(d.status) && (
+                            <button className="danger small" onClick={() => stopDeployment(d)}>Stop</button>
+                          )}
                           {d.release_id && d.status === 'SUCCESS' && d.release_id !== liveRelease && (
                             <button className="nav-btn bordered small" onClick={() => confirm(`Kembalikan situs ke commit ${d.commit_sha.slice(0, 7)}?`, async () => {
                               await apiFetch(`/api/v1/deployments/${d.id}/rollback`, { method: 'POST' });

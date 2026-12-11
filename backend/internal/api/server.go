@@ -183,6 +183,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/deployments", s.requireAuth(s.handleTriggerDeployment))
 	mux.HandleFunc("GET /api/v1/projects/{id}/deployments", s.requireAuth(s.handleListDeployments))
 	mux.HandleFunc("POST /api/v1/deployments/{id}/rollback", s.requireAuth(s.handleRollback))
+	mux.HandleFunc("POST /api/v1/deployments/{id}/cancel", s.requireAuth(s.handleCancelDeployment))
 	mux.HandleFunc("GET /api/v1/deployments/{id}/stream", s.requireAuth(s.handleStreamLogs))
 
 	mux.HandleFunc("POST /api/v1/projects/{id}/domains", s.requireAuth(s.handleCreateDomain))

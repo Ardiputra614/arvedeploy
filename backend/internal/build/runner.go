@@ -8,9 +8,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 )
 
 const maxRunnerOutput = 1024 * 1024
+
+// stopGrace is how long the helper gets to stop its build sandbox after a
+// deployment is stopped or the worker shuts down, before it is killed.
+const stopGrace = 15 * time.Second
 
 // SystemRunner invokes the constrained arvedeploy-build helper. The helper
 // validates every argument, checks out the exact commit, and runs the fixed
@@ -64,6 +70,11 @@ func (r *SystemRunner) run(ctx context.Context, args ...string) (string, error) 
 	} else {
 		cmd = exec.CommandContext(ctx, bin, args...) //nolint:gosec // fixed helper path
 	}
+	// On cancellation send SIGTERM rather than SIGKILL: sudo passes it on to
+	// the helper, which stops the systemd build unit. A killed sudo would
+	// leave the build running in its sandbox until its timeout.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = stopGrace
 	out := newHeadTail(maxRunnerOutput)
 	cmd.Stdout = out
 	cmd.Stderr = out
