@@ -12,6 +12,9 @@ var (
 	ErrNotFound      = errors.New("record not found")
 	ErrDuplicate     = errors.New("duplicate record")
 	ErrProjectLocked = errors.New("project already has an active deployment job")
+	// ErrNotCancellable is returned when stopping a deployment that already
+	// finished.
+	ErrNotCancellable = errors.New("deployment already finished")
 )
 
 type Store interface {
@@ -101,6 +104,21 @@ type Store interface {
 	SupersedeQueuedDeployments(ctx context.Context, projectID, keepDeploymentID string) (int, error)
 	AcquireNextJob(ctx context.Context, workerID string) (*models.Job, error)
 	CompleteJob(ctx context.Context, jobID, status string) error
+	// CancelDeployment stops a deployment on a user's request. A queued
+	// deployment is cancelled at once (CancelDone); one the worker is
+	// running gets a cancel request that the worker acts on (CancelRequested).
+	// A finished deployment returns ErrNotCancellable.
+	CancelDeployment(ctx context.Context, deploymentID string) (CancelResult, error)
+	// DeploymentCancelRequested reports whether a user asked to stop the
+	// deployment while it was running.
+	DeploymentCancelRequested(ctx context.Context, deploymentID string) (bool, error)
+	// RecoverOrphanedJobs ends the jobs a worker still holds as running when it
+	// starts again: the process that ran them was stopped mid-deployment (for
+	// example by an ARVEDEPLOY update), so nothing will finish them and their
+	// lease would block the project's queue for up to 30 minutes. Their
+	// deployments become CANCELLED when a stop was requested, otherwise FAILED.
+	// It returns the IDs of the deployments it ended.
+	RecoverOrphanedJobs(ctx context.Context, workerID, reason string) ([]string, error)
 
 	// Audit, Monitoring, Notifications
 	RecordAudit(ctx context.Context, a *models.AuditLog) error
@@ -110,3 +128,18 @@ type Store interface {
 	RecordMonitoringSample(ctx context.Context, s *models.MonitoringSample) error
 	ListMonitoringSamples(ctx context.Context, projectID string, limit int) ([]models.MonitoringSample, error)
 }
+
+// CancelResult says what CancelDeployment did.
+type CancelResult string
+
+const (
+	// CancelDone means no worker was running the deployment, so it is
+	// CANCELLED now and its queued job will not run.
+	CancelDone CancelResult = "cancelled"
+	// CancelRequested means the worker is running the deployment and will
+	// stop it shortly.
+	CancelRequested CancelResult = "stopping"
+)
+
+// CancelledByUserMessage is the error message of a deployment a user stopped.
+const CancelledByUserMessage = "stopped by user"

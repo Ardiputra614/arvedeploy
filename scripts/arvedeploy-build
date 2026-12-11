@@ -11,6 +11,7 @@
 set -eu
 
 SYSTEMD_RUN="${ARVEDEPLOY_SYSTEMD_RUN:-/usr/bin/systemd-run}"
+SYSTEMCTL="${ARVEDEPLOY_SYSTEMCTL:-systemctl}"
 GIT_BIN="${ARVEDEPLOY_GIT_BIN:-git}"
 NPM_BIN="${ARVEDEPLOY_NPM_BIN:-npm}"
 GO_BIN="${ARVEDEPLOY_GO_BIN:-go}"
@@ -31,6 +32,23 @@ fail() {
   echo "arvedeploy-build: $*" >&2
   exit 2
 }
+
+# The worker sends SIGTERM (through sudo) when a deployment is stopped from the
+# dashboard or the worker shuts down. Stop the build unit too: it is a
+# separate systemd service and would otherwise run on until RuntimeMaxSec.
+SANDBOX_PID=""
+SANDBOX_UNIT=""
+stop_build() {
+  if [ -n "${SANDBOX_UNIT}" ]; then
+    "${SYSTEMCTL}" stop "${SANDBOX_UNIT}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${SANDBOX_PID}" ]; then
+    kill "${SANDBOX_PID}" 2>/dev/null || true
+  fi
+  echo "arvedeploy-build: build stopped" >&2
+  exit 143
+}
+trap stop_build TERM INT HUP
 
 lower() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
@@ -269,7 +287,16 @@ run_sandbox() {
     --setenv=npm_config_update_notifier=false \
     --setenv=COMPOSER_HOME="${WORKSPACE}/.cache/composer" \
     --setenv=COMPOSER_NO_INTERACTION=1 \
-    "$@"
+    "$@" &
+  # Run in the background and wait, so a stop signal is handled at once
+  # instead of after the whole build step finishes.
+  SANDBOX_PID=$!
+  SANDBOX_UNIT="${unit}"
+  status=0
+  wait "${SANDBOX_PID}" || status=$?
+  SANDBOX_PID=""
+  SANDBOX_UNIT=""
+  return "${status}"
 }
 
 validate_relative_dir() {

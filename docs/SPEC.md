@@ -64,6 +64,7 @@ PATCH  /api/v1/projects/{id}
 POST   /api/v1/projects/{id}/deployments
 GET    /api/v1/projects/{id}/deployments
 POST   /api/v1/deployments/{id}/rollback
+POST   /api/v1/deployments/{id}/cancel
 POST   /api/v1/projects/{id}/domains
 POST   /api/v1/webhooks/github/{installation_id}
 POST   /api/v1/artifacts

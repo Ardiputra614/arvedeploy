@@ -28,6 +28,8 @@ type MemoryStore struct {
 	installations map[int64]models.GitHubInstallation
 	authFlows     map[string]models.AuthFlow
 	nextLogID     int64
+	// cancelRequests holds deployments a user asked to stop while running.
+	cancelRequests map[string]time.Time
 }
 
 func NewMemoryStore() *MemoryStore {

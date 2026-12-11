@@ -54,6 +54,9 @@ type Worker struct {
 	DrainTimeout time.Duration
 	// Sleep is replaceable in tests.
 	Sleep func(ctx context.Context, d time.Duration)
+	// CancelPollInterval is how often a running deployment checks whether a
+	// user asked to stop it. Zero means two seconds.
+	CancelPollInterval time.Duration
 	// Certs issues HTTPS certificates for new domains after a successful
 	// deployment when AutoTLS is true (ARVEDEPLOY_SSL_MODE=auto).
 	Certs   CertIssuer
@@ -85,29 +88,57 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		}
 		return false, err
 	}
+	// Record how the job ended even when the worker is shutting down, so a
+	// restart never leaves it "running" and blocking the project's queue.
+	jobCtx := context.WithoutCancel(ctx)
 
 	dep, err := w.Store.GetDeployment(ctx, job.DeploymentID)
 	if err != nil {
-		_ = w.Store.CompleteJob(ctx, job.ID, "failed")
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "failed")
 		return true, err
 	}
 	proj, err := w.Store.GetProject(ctx, job.ProjectID)
 	if err != nil {
-		_ = w.Store.CompleteJob(ctx, job.ID, "failed")
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "failed")
 		return true, err
+	}
+	if isTerminal(dep.Status) {
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "completed")
+		return true, nil
+	}
+	if requested, _ := w.Store.DeploymentCancelRequested(ctx, dep.ID); requested {
+		// Stopped while waiting to run again, for example after a lease expired.
+		w.markCancelled(jobCtx, proj, dep)
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "completed")
+		return true, nil
 	}
 
-	if err := w.executePipeline(ctx, proj, dep); err != nil {
-		_ = w.Store.CompleteJob(ctx, job.ID, "failed")
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	defer cancelRun(nil)
+	stopWatch := w.watchCancel(runCtx, dep.ID, cancelRun)
+	err = w.executePipeline(runCtx, proj, dep, stopWatch)
+	stopWatch()
+	if errors.Is(err, errCancelledByUser) {
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "completed")
+		return true, nil
+	}
+	if err != nil {
+		_ = w.Store.CompleteJob(jobCtx, job.ID, "failed")
 		return true, err
 	}
-	_ = w.Store.CompleteJob(ctx, job.ID, "completed")
+	_ = w.Store.CompleteJob(jobCtx, job.ID, "completed")
 	return true, nil
 }
 
-func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep *models.Deployment) error {
+// executePipeline runs one deployment. stopCancelWatch ends the user's chance
+// to stop it and reports whether they did; it is called before the traffic
+// switch, which must not be interrupted halfway.
+func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep *models.Deployment, stopCancelWatch func() bool) error {
+	// Status and log writes use a context that outlives a stop request or a
+	// worker shutdown, so the deployment never stays half-way in the UI.
+	wctx := context.WithoutCancel(ctx)
 	logStep := func(level, msg string) {
-		_ = w.Store.AppendDeploymentLog(ctx, &models.DeploymentLog{
+		_ = w.Store.AppendDeploymentLog(wctx, &models.DeploymentLog{
 			DeploymentID: dep.ID,
 			Level:        level,
 			Message:      msg,
@@ -115,13 +146,20 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 		})
 	}
 	failDeployment := func(reason string, cause error) error {
+		if errors.Is(context.Cause(ctx), errCancelledByUser) {
+			w.markCancelled(wctx, proj, dep)
+			return errCancelledByUser
+		}
+		if ctx.Err() != nil {
+			reason = workerStoppedReason + " (" + reason + ")"
+		}
 		now := time.Now().UTC()
 		dep.Status = models.StatusFailed
 		dep.ErrorMessage = fmt.Sprintf("%s: %v", reason, cause)
 		dep.FinishedAt = &now
-		_ = w.Store.UpdateDeployment(ctx, dep)
+		_ = w.Store.UpdateDeployment(wctx, dep)
 		logStep("error", dep.ErrorMessage)
-		_ = w.Store.AddNotification(ctx, &models.Notification{
+		_ = w.Store.AddNotification(wctx, &models.Notification{
 			ID:        fmt.Sprintf("notif-%d", now.UnixNano()),
 			ProjectID: proj.ID,
 			Severity:  "critical",
@@ -291,6 +329,13 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	candidate.HealthStatus = "healthy"
 	if err := w.Store.UpdateRelease(ctx, candidate); err != nil {
 		return failDeployment("persist candidate health status", err)
+	}
+
+	// Last point where a stop request is honoured: from here on the traffic
+	// switch and its rollback must run to the end.
+	if stopCancelWatch != nil && stopCancelWatch() {
+		w.markCancelled(wctx, proj, dep)
+		return errCancelledByUser
 	}
 
 	// 4. Atomic traffic switch. Hold the project's traffic lock until the

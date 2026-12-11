@@ -6,6 +6,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 ## [Unreleased]
 
 ### Fixed (2026-12)
+- Deploy tidak lagi macet di status STARTING (atau status berjalan lain)
+  setelah worker di-restart di tengah deploy, misalnya oleh
+  `arvedeploy update`. Saat dihentikan, worker menandai deploy yang sedang
+  jalan sebagai Gagal dan melepas antreannya. Bila worker mati paksa, deploy
+  yang tertinggal dibereskan saat worker hidup lagi, jadi deploy berikutnya
+  untuk proyek yang sama tidak menunggu lease 30 menit.
 - Deploy ulang commit yang sama setelah deploy gagal tidak lagi memakai hasil
   build lama bila pengaturan build berubah (preset, package Go, frontend).
   Hasil build kini menyimpan sidik pengaturan build-nya; bila berbeda,
@@ -13,6 +19,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   tetap dipakai apa adanya.
 
 ### Added (2026-12)
+- **Stop deploy**: tombol Stop di tab Deployment (dan "Stop deploy" di kepala
+  proyek) serta `POST /api/v1/deployments/{id}/cancel`. Deploy yang Antre
+  langsung Dibatalkan. Deploy yang sedang jalan dihentikan worker dalam
+  beberapa detik: build dihentikan, proses kandidat dimatikan, hasil build di
+  staging dihapus, dan rilis yang aktif tetap melayani. Setelah pemindahan
+  trafik dimulai, deploy diselesaikan agar tidak berhenti setengah jalan.
+  Butuh izin yang sama dengan memicu deploy. Helper build kini menghentikan
+  unit sandbox systemd-nya saat menerima SIGTERM, jadi build yang dihentikan
+  tidak terus berjalan di latar sampai batas waktunya.
 - Deteksi package Go memilih program server bila `cmd/` berisi beberapa
   program: yang membuka server HTTP dan membaca `PORT` didahulukan, lalu nama
   seperti `server`, `api`, `web`, `app` atau nama repo. Program khusus

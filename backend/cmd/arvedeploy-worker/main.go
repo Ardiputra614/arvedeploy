@@ -216,6 +216,14 @@ func main() {
 	defer stop()
 
 	logger.Info("arvedeploy-worker starting", "version", version, "apply_concurrency", cfg.ApplyConcurrency)
+	// A deployment this worker was running when it last stopped (for example
+	// during an ARVEDEPLOY update) will never finish; end it now instead of
+	// letting its 30-minute lease block the project's queue.
+	if n, err := w.RecoverOrphanedJobs(ctx); err != nil {
+		logger.Warn("recover interrupted deployments", "error", err)
+	} else if n > 0 {
+		logger.Info("ended deployments interrupted by the last worker stop", "count", n)
+	}
 	ticker := time.NewTicker(cfg.WorkerPollInterval)
 	defer ticker.Stop()
 	// Bring active releases back after a reboot or worker restart, then check
