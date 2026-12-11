@@ -81,15 +81,16 @@ func main() {
 		SSLMode:  cfg.SSLMode,
 		CertRoot: cfg.CertRoot,
 	}
-	// TLS automation is only offered when an ACME contact email is configured.
-	if cfg.ACMEEmail != "" {
-		srv.CertIssuer = &acme.Issuer{
-			Email:    cfg.ACMEEmail,
-			CertRoot: cfg.CertRoot,
-			Webroot:  cfg.CertbotWebroot,
-			Bin:      cfg.CertbotBin,
-			Runner:   acme.ExecRunner{Sudo: cfg.NginxUseSudo},
-		}
+	// TLS automation is always available. The Let's Encrypt contact email is
+	// ARVEDEPLOY_ACME_EMAIL when set, otherwise the one saved in the
+	// dashboard (Settings > HTTPS), read on every request.
+	srv.CertIssuer = &acme.Issuer{
+		Email:     cfg.ACMEEmail,
+		EmailFunc: srv.ACMEEmail,
+		CertRoot:  cfg.CertRoot,
+		Webroot:   cfg.CertbotWebroot,
+		Bin:       cfg.CertbotBin,
+		Runner:    acme.ExecRunner{Sudo: cfg.NginxUseSudo},
 	}
 
 	srv.Toolchains = &toolchain.Manager{

@@ -136,7 +136,7 @@ Agar setiap project langsung punya URL seperti `nama-project.apps.example.com`:
 
 Tanpa domain sendiri: `arvedeploy domain apps sslip` memakai `<IP-dengan-strip>.sslip.io`, layanan DNS publik yang mengarahkan nama itu ke IP server. Project `blog` lalu bisa dibuka di `http://blog.103-10-20-30.sslip.io`. Matikan dengan `arvedeploy domain apps off`.
 
-Project baru otomatis mendapat domain `<slug>.apps.example.com`. Dengan `ARVEDEPLOY_SSL_MODE=auto` dan `ARVEDEPLOY_ACME_EMAIL` terisi, sertifikat HTTPS diminta otomatis setelah deploy pertama berhasil. Bila penerbitan sertifikat gagal, deploy tetap dianggap sukses: situs tetap bisa diakses lewat HTTP, dan HTTPS bisa dicoba ulang dari menu **Domains**.
+Project baru otomatis mendapat domain `<slug>.apps.example.com`. Dengan `ARVEDEPLOY_SSL_MODE=auto` dan email Let's Encrypt terisi (`ARVEDEPLOY_ACME_EMAIL` atau dashboard **Pengaturan > HTTPS**), sertifikat HTTPS diminta otomatis setelah deploy pertama berhasil. Bila penerbitan sertifikat gagal, deploy tetap dianggap sukses: situs tetap bisa diakses lewat HTTP, dan HTTPS bisa dicoba ulang dari menu **Domains**.
 
 Project Go **wajib** punya minimal satu domain sebelum bisa menerima traffic. `ARVEDEPLOY_APPS_DOMAIN` adalah cara termudah memenuhinya.
 

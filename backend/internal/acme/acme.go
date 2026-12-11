@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -42,13 +43,29 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) error 
 	return nil
 }
 
+// ErrEmailNotConfigured means no Let's Encrypt contact email is set, either
+// in ARVEDEPLOY_ACME_EMAIL or in the dashboard settings.
+var ErrEmailNotConfigured = errors.New("Let's Encrypt email is not set: add it in Settings > HTTPS")
+
+// emailPattern matches what the arvedeploy-certbot wrapper accepts.
+var emailPattern = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$`)
+
+// ValidEmail reports whether email is accepted as an ACME contact address.
+func ValidEmail(email string) bool {
+	return len(email) <= 254 && emailPattern.MatchString(email)
+}
+
 type Issuer struct {
-	Email    string
-	CertRoot string
-	Webroot  string
-	Bin      string
-	Staging  bool
-	Runner   Runner
+	// Email is the fixed contact address (ARVEDEPLOY_ACME_EMAIL). When it is
+	// empty, EmailFunc is asked at issuance time, so an address saved from
+	// the dashboard is used without restarting the service.
+	Email     string
+	EmailFunc func(ctx context.Context) (string, error)
+	CertRoot  string
+	Webroot   string
+	Bin       string
+	Staging   bool
+	Runner    Runner
 }
 
 // Issue requests (or renews) a certificate for hostname and returns its
@@ -57,8 +74,9 @@ func (i *Issuer) Issue(ctx context.Context, hostname string) (time.Time, error) 
 	if err := nginx.ValidateHostname(hostname); err != nil {
 		return time.Time{}, err
 	}
-	if strings.TrimSpace(i.Email) == "" {
-		return time.Time{}, errors.New("ACME contact email is not configured (ARVEDEPLOY_ACME_EMAIL)")
+	email, err := i.ContactEmail(ctx)
+	if err != nil {
+		return time.Time{}, err
 	}
 	bin := i.Bin
 	if bin == "" {
@@ -74,7 +92,7 @@ func (i *Issuer) Issue(ctx context.Context, hostname string) (time.Time, error) 
 	}
 	args := []string{
 		"certonly", "--webroot", "-w", webroot, "-d", hostname,
-		"--non-interactive", "--agree-tos", "-m", i.Email, "--keep-until-expiring",
+		"--non-interactive", "--agree-tos", "-m", email, "--keep-until-expiring",
 	}
 	if i.Staging {
 		args = append(args, "--staging")
@@ -92,6 +110,23 @@ func (i *Issuer) Issue(ctx context.Context, hostname string) (time.Time, error) 
 		return time.Time{}, nil
 	}
 	return expiry, nil
+}
+
+// ContactEmail returns the address certbot registers with, or
+// ErrEmailNotConfigured when none is set.
+func (i *Issuer) ContactEmail(ctx context.Context) (string, error) {
+	email := strings.TrimSpace(i.Email)
+	if email == "" && i.EmailFunc != nil {
+		v, err := i.EmailFunc(ctx)
+		if err != nil {
+			return "", err
+		}
+		email = strings.TrimSpace(v)
+	}
+	if email == "" {
+		return "", ErrEmailNotConfigured
+	}
+	return email, nil
 }
 
 func certificateExpiry(path string) (time.Time, error) {

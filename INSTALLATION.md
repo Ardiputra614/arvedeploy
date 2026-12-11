@@ -51,7 +51,7 @@ Opsi yang sering dipakai:
 | `--admin-password PASS` | Minimal 12 karakter; tanpa ini ditanyakan atau dibuat acak. |
 | `--panel-port PORT\|random\|classic` | Port panel. Default instalasi baru: port acak dengan kode masuk. |
 | `--domain HOST` | Domain panel (opsional). |
-| `--acme-email EMAIL` | Email Let's Encrypt untuk HTTPS. |
+| `--acme-email EMAIL` | Email Let's Encrypt untuk HTTPS. Bisa juga diisi nanti di dashboard: **Pengaturan > HTTPS**. |
 | `--ssl auto\|manual\|off` | Penerbitan sertifikat. |
 | `--skip-toolchain` | Jangan unduh Go/Node saat instalasi (dipasang otomatis saat build butuh). |
 | `--non-interactive` | Tanpa pertanyaan; nilai wajib lewat opsi. |

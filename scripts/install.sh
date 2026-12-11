@@ -46,7 +46,7 @@ Options:
   --release-version VER      Release version to install
   --admin-email EMAIL        First owner account email (required on first install)
   --admin-password PASS      First owner password (generated when omitted)
-  --acme-email EMAIL         Let's Encrypt contact email (enables TLS automation)
+  --acme-email EMAIL         Let's Encrypt contact email (or set it later in Settings > HTTPS)
   --non-interactive          Run without prompts
   --skip-docker              Skip Docker Engine installation (default)
   --yes                      Auto-confirm non-destructive prompts
@@ -838,7 +838,7 @@ if [[ -z "${EFFECTIVE_ACME_EMAIL}" && -f /etc/arvedeploy/arvedeploy.env ]]; then
 fi
 if [[ -n "${DOMAIN}" && "${SSL_MODE}" == "auto" ]]; then
   if [[ -z "${EFFECTIVE_ACME_EMAIL}" ]]; then
-    log "Warning: --acme-email not set; skipping Let's Encrypt issuance. Set ARVEDEPLOY_ACME_EMAIL and run certbot later."
+    log "Warning: --acme-email not set; skipping Let's Encrypt issuance. Set the Let's Encrypt email in the dashboard (Settings > HTTPS) or ARVEDEPLOY_ACME_EMAIL."
   else
     log "Attempting Let's Encrypt issuance for ${DOMAIN} (requires valid DNS A/AAAA and port 80)"
     # nginx must already serve /.well-known/acme-challenge from /var/www/certbot.

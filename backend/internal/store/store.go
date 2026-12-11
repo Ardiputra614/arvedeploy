@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/arvedeploy/arvedeploy/internal/models"
@@ -120,6 +121,11 @@ type Store interface {
 	// It returns the IDs of the deployments it ended.
 	RecoverOrphanedJobs(ctx context.Context, workerID, reason string) ([]string, error)
 
+	// Server settings changed from the dashboard (key/value). GetSetting
+	// returns ErrNotFound when the key was never set.
+	GetSetting(ctx context.Context, key string) (string, error)
+	SetSetting(ctx context.Context, key, value, updatedBy string) error
+
 	// Audit, Monitoring, Notifications
 	RecordAudit(ctx context.Context, a *models.AuditLog) error
 	ListAuditLogs(ctx context.Context, limit int) ([]models.AuditLog, error)
@@ -143,3 +149,27 @@ const (
 
 // CancelledByUserMessage is the error message of a deployment a user stopped.
 const CancelledByUserMessage = "stopped by user"
+
+// SettingACMEEmail is the Let's Encrypt contact email saved from the
+// dashboard. ARVEDEPLOY_ACME_EMAIL in the env file wins over it.
+const SettingACMEEmail = "acme_email"
+
+// ACMEEmail returns the Let's Encrypt contact email: envValue when set,
+// otherwise the one saved from the dashboard, otherwise "". source is "env",
+// "dashboard" or "".
+func ACMEEmail(ctx context.Context, st Store, envValue string) (email, source string, err error) {
+	if v := strings.TrimSpace(envValue); v != "" {
+		return v, "env", nil
+	}
+	v, err := st.GetSetting(ctx, SettingACMEEmail)
+	if errors.Is(err, ErrNotFound) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if v = strings.TrimSpace(v); v == "" {
+		return "", "", nil
+	}
+	return v, "dashboard", nil
+}

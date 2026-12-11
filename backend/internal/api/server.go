@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arvedeploy/arvedeploy/internal/acme"
 	"github.com/arvedeploy/arvedeploy/internal/admission"
 	"github.com/arvedeploy/arvedeploy/internal/artifact"
 	"github.com/arvedeploy/arvedeploy/internal/build"
@@ -215,6 +216,8 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/files/rename", s.requireAuth(s.handleFileOp("rename")))
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/files", s.requireAuth(s.handleFileOp("delete")))
 	mux.HandleFunc("GET /api/v1/notifications", s.requireAuth(s.handleNotifications))
+	mux.HandleFunc("GET /api/v1/settings/https", s.requireAuth(s.handleGetHTTPSSettings))
+	mux.HandleFunc("PUT /api/v1/settings/https", s.requireAuth(s.handlePutHTTPSSettings))
 
 	mux.HandleFunc("POST /api/v1/webhooks/github", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /api/v1/webhooks/github/{installation_id}", s.handleGitHubWebhook)
@@ -1092,6 +1095,19 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "TLS is disabled by ARVEDEPLOY_SSL_MODE=off")
 		return
 	}
+	// Check the Let's Encrypt email before touching nginx.
+	if ce, ok := s.CertIssuer.(interface {
+		ContactEmail(context.Context) (string, error)
+	}); ok {
+		if _, err := ce.ContactEmail(r.Context()); err != nil {
+			if errors.Is(err, acme.ErrEmailNotConfigured) {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to read the Let's Encrypt email")
+			return
+		}
+	}
 	proj, err := s.Store.GetProject(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "project not found")
@@ -1114,6 +1130,12 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	expires, err := s.CertIssuer.Issue(r.Context(), dom.Hostname)
+	if errors.Is(err, acme.ErrEmailNotConfigured) {
+		// Nothing was requested from Let's Encrypt, so the domain keeps its
+		// status; the dashboard points the user to Settings > HTTPS.
+		writeError(w, http.StatusConflict, acme.ErrEmailNotConfigured.Error())
+		return
+	}
 	now := time.Now().UTC()
 	dom.LastCheckedAt = &now
 	if err != nil {
