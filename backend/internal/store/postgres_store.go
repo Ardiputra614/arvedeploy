@@ -193,7 +193,7 @@ func (s *PostgresStore) DeleteGitHubConnection(ctx context.Context) error {
 
 // Projects
 func (s *PostgresStore) ListProjects(ctx context.Context) ([]models.Project, error) {
-	const q = `SELECT id, name, slug, COALESCE(repository_id, ''), repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, github_installation_id, created_at, updated_at FROM projects ORDER BY created_at DESC`
+	const q = `SELECT id, name, slug, COALESCE(repository_id, ''), repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, go_version, node_version, php_version, github_installation_id, created_at, updated_at FROM projects ORDER BY created_at DESC`
 	rows, err := s.pool.Query(ctx, q)
 	if err != nil {
 		return nil, err
@@ -202,7 +202,7 @@ func (s *PostgresStore) ListProjects(ctx context.Context) ([]models.Project, err
 	var out []models.Project
 	for rows.Next() {
 		var p models.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.RepositoryID, &p.RepoFullName, &p.Branch, &p.Preset, &p.Status, &p.HealthCheckPath, &p.HealthCheckStatus, &p.RetentionCount, &p.OutputDir, &p.BuildTarget, &p.GitHubInstallationID, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Slug, &p.RepositoryID, &p.RepoFullName, &p.Branch, &p.Preset, &p.Status, &p.HealthCheckPath, &p.HealthCheckStatus, &p.RetentionCount, &p.OutputDir, &p.BuildTarget, &p.GoVersion, &p.NodeVersion, &p.PHPVersion, &p.GitHubInstallationID, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -211,13 +211,13 @@ func (s *PostgresStore) ListProjects(ctx context.Context) ([]models.Project, err
 }
 
 func (s *PostgresStore) GetProject(ctx context.Context, id string) (*models.Project, error) {
-	const q = `SELECT id, name, slug, COALESCE(repository_id, ''), repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, github_installation_id, created_at, updated_at FROM projects WHERE id = $1`
+	const q = `SELECT id, name, slug, COALESCE(repository_id, ''), repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, go_version, node_version, php_version, github_installation_id, created_at, updated_at FROM projects WHERE id = $1`
 	row := s.pool.QueryRow(ctx, q, id)
 	return scanProject(row)
 }
 
 func (s *PostgresStore) FindProjectByRepoBranch(ctx context.Context, repoFullName, branch string) (*models.Project, error) {
-	const q = `SELECT p.id, p.name, p.slug, COALESCE(p.repository_id, ''), p.repo_full_name, p.branch, p.preset, p.status, p.health_check_path, p.health_check_status, p.retention_count, p.output_dir, p.build_target, p.github_installation_id, p.created_at, p.updated_at
+	const q = `SELECT p.id, p.name, p.slug, COALESCE(p.repository_id, ''), p.repo_full_name, p.branch, p.preset, p.status, p.health_check_path, p.health_check_status, p.retention_count, p.output_dir, p.build_target, p.go_version, p.node_version, p.php_version, p.github_installation_id, p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN repositories r ON p.repository_id = r.id
 		WHERE (p.repo_full_name = $1 OR r.owner || '/' || r.name = $1)
@@ -230,7 +230,7 @@ func (s *PostgresStore) FindProjectByRepoBranch(ctx context.Context, repoFullNam
 
 func scanProject(row pgx.Row) (*models.Project, error) {
 	var p models.Project
-	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepositoryID, &p.RepoFullName, &p.Branch, &p.Preset, &p.Status, &p.HealthCheckPath, &p.HealthCheckStatus, &p.RetentionCount, &p.OutputDir, &p.BuildTarget, &p.GitHubInstallationID, &p.CreatedAt, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepositoryID, &p.RepoFullName, &p.Branch, &p.Preset, &p.Status, &p.HealthCheckPath, &p.HealthCheckStatus, &p.RetentionCount, &p.OutputDir, &p.BuildTarget, &p.GoVersion, &p.NodeVersion, &p.PHPVersion, &p.GitHubInstallationID, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -246,9 +246,9 @@ func (s *PostgresStore) CreateProject(ctx context.Context, p *models.Project) er
 			return err
 		}
 	}
-	const q = `INSERT INTO projects (id, name, slug, repository_id, repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, github_installation_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`
-	_, err := s.pool.Exec(ctx, q, p.ID, p.Name, p.Slug, nullIfEmpty(p.RepositoryID), p.RepoFullName, p.Branch, p.Preset, p.Status, p.HealthCheckPath, p.HealthCheckStatus, p.RetentionCount, p.OutputDir, p.BuildTarget, p.GitHubInstallationID)
+	const q = `INSERT INTO projects (id, name, slug, repository_id, repo_full_name, branch, preset, status, health_check_path, health_check_status, retention_count, output_dir, build_target, go_version, node_version, php_version, github_installation_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`
+	_, err := s.pool.Exec(ctx, q, p.ID, p.Name, p.Slug, nullIfEmpty(p.RepositoryID), p.RepoFullName, p.Branch, p.Preset, p.Status, p.HealthCheckPath, p.HealthCheckStatus, p.RetentionCount, p.OutputDir, p.BuildTarget, p.GoVersion, p.NodeVersion, p.PHPVersion, p.GitHubInstallationID)
 	if isUniqueViolation(err) {
 		return ErrDuplicate
 	}
@@ -281,8 +281,8 @@ func nullIfEmpty(v string) any {
 }
 
 func (s *PostgresStore) UpdateProject(ctx context.Context, p *models.Project) error {
-	const q = `UPDATE projects SET name=$2, slug=$3, repository_id=$4, repo_full_name=$5, branch=$6, preset=$7, status=$8, health_check_path=$9, health_check_status=$10, retention_count=$11, output_dir=$12, build_target=$13, github_installation_id=$14, updated_at=NOW() WHERE id=$1`
-	res, err := s.pool.Exec(ctx, q, p.ID, p.Name, p.Slug, nullIfEmpty(p.RepositoryID), p.RepoFullName, p.Branch, p.Preset, p.Status, p.HealthCheckPath, p.HealthCheckStatus, p.RetentionCount, p.OutputDir, p.BuildTarget, p.GitHubInstallationID)
+	const q = `UPDATE projects SET name=$2, slug=$3, repository_id=$4, repo_full_name=$5, branch=$6, preset=$7, status=$8, health_check_path=$9, health_check_status=$10, retention_count=$11, output_dir=$12, build_target=$13, go_version=$14, node_version=$15, php_version=$16, github_installation_id=$17, updated_at=NOW() WHERE id=$1`
+	res, err := s.pool.Exec(ctx, q, p.ID, p.Name, p.Slug, nullIfEmpty(p.RepositoryID), p.RepoFullName, p.Branch, p.Preset, p.Status, p.HealthCheckPath, p.HealthCheckStatus, p.RetentionCount, p.OutputDir, p.BuildTarget, p.GoVersion, p.NodeVersion, p.PHPVersion, p.GitHubInstallationID)
 	if err != nil {
 		return err
 	}

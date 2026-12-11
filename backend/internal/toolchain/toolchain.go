@@ -34,6 +34,9 @@ type Toolchain struct {
 	// State is ready, missing, installing or failed.
 	State string `json:"state"`
 	Error string `json:"error"`
+	// Versions lists other versions installed for projects that asked for
+	// them (go.mod, .nvmrc or the project settings), next to the pinned one.
+	Versions []string `json:"versions"`
 }
 
 // Runner executes the helper and returns its combined output.

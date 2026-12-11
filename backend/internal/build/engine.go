@@ -14,6 +14,7 @@ import (
 
 	"github.com/arvedeploy/arvedeploy/internal/artifact"
 	"github.com/arvedeploy/arvedeploy/internal/models"
+	"github.com/arvedeploy/arvedeploy/internal/runtimever"
 )
 
 const (
@@ -35,11 +36,22 @@ type Runner interface {
 	Cleanup(ctx context.Context, workspace string) error
 }
 
+// HintsRunner is a Runner that can read version hints (go.mod, .nvmrc,
+// package.json engines) from a checkout.
+type HintsRunner interface {
+	Hints(ctx context.Context, workspace string, spec Spec) (string, error)
+}
+
 // Spec describes a build without exposing a free-form shell command.
 type Spec struct {
 	Preset      models.RuntimePreset
 	OutputDir   string
 	BuildTarget string
+	// GoVersion, NodeVersion and PHPVersion are exact versions to build and
+	// run with; empty uses the server's pinned toolchain.
+	GoVersion   string
+	NodeVersion string
+	PHPVersion  string
 }
 
 // Result is a validated, immutable artifact staged for the deployment worker.
@@ -63,6 +75,9 @@ type Engine struct {
 	Timeout         time.Duration
 	MaxArchiveBytes int64
 	Logger          *slog.Logger
+	// Versions chooses Go, Node.js and PHP versions per project. Nil builds
+	// every project with the pinned toolchains.
+	Versions *runtimever.Resolver
 }
 
 func (e *Engine) timeout() time.Duration {
@@ -180,11 +195,30 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 	if err != nil {
 		return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, fmt.Errorf("checkout %s at %s: %w", project.RepoFullName, shortSHA(commitSHA), err)
 	}
-	buildLog, err := e.Runner.Build(ctx, workspace, Spec{
+	spec := Spec{
 		Preset:      project.Preset,
 		OutputDir:   outputDir,
 		BuildTarget: buildTarget,
-	})
+	}
+	if e.Versions != nil {
+		var hints runtimever.Hints
+		if hr, ok := e.Runner.(HintsRunner); ok {
+			out, err := hr.Hints(ctx, workspace, spec)
+			if err != nil {
+				return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, fmt.Errorf("read version hints: %w", err)
+			}
+			hints = runtimever.ParseHints(out)
+		}
+		choice, lines, err := e.Versions.Resolve(ctx, project.Preset, outputDir, runtimever.FromProject(project), hints)
+		for _, line := range lines {
+			logBuf.WriteString("arvedeploy: " + line + "\n")
+		}
+		if err != nil {
+			return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, fmt.Errorf("choose runtime versions: %w", err)
+		}
+		spec.GoVersion, spec.NodeVersion, spec.PHPVersion = choice.Go, choice.Node, choice.PHP
+	}
+	buildLog, err := e.Runner.Build(ctx, workspace, spec)
 	logBuf.WriteString(buildLog)
 	if err != nil {
 		return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, fmt.Errorf("build %s: %w", project.RepoFullName, err)

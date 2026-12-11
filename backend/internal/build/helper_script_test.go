@@ -405,3 +405,74 @@ func TestBuildHelperSuggestsGoModuleFolder(t *testing.T) {
 		t.Fatalf("expected a hint, got %v: %s", err, out)
 	}
 }
+
+func TestBuildHelperUsesRequestedNodeVersion(t *testing.T) {
+	f := newFakeBuildTools(t)
+	for name, body := range map[string]string{"package.json": "{}", "next.config.js": "module.exports={output:'standalone'}"} {
+		if err := os.WriteFile(filepath.Join(f.workspace, name), []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := f.run(t, nil, "run", f.workspace, "nextjs-node", "", "", "node=18.20.4"); err != nil {
+		t.Fatalf("build failed: %v: %s", err, out)
+	}
+	launcher, err := os.ReadFile(filepath.Join(f.workspace, "out", "app", "start"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(launcher), "/versions/node-18.20.4/bin:") {
+		t.Fatalf("launcher must run the Node.js the app was built with:\n%s", launcher)
+	}
+	for _, bad := range [][]string{
+		{"node=18;rm"}, {"node=18"}, {"go=2.0.0"}, {"php=8.3.1"}, {"ruby=3.3.0"},
+		{"go=1.22.3", "node=18.20.4", "php=1.4.0", "go=1.23.0"},
+	} {
+		args := append([]string{"run", f.workspace, "nextjs-node", "", ""}, bad...)
+		if out, err := f.run(t, nil, args...); err == nil {
+			t.Errorf("%v: expected rejection, got success: %s", bad, out)
+		}
+	}
+}
+
+func TestBuildHelperHints(t *testing.T) {
+	f := newFakeBuildTools(t)
+	write := func(rel, body string) {
+		p := filepath.Join(f.workspace, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("backend/go.mod", "module x\n\ngo 1.28 // newest\n\ntoolchain go1.28.2\n")
+	write("backend/cmd/api/main.go", "package main\n")
+	write("web/.nvmrc", "# pinned\nv18\n")
+	write("web/package.json", "{\n \"engines\": {\n  \"npm\": \">=9\",\n  \"node\": \">=18 <21\"\n }\n}\n")
+	out, err := f.run(t, nil, "hints", f.workspace, "go-binary", "web/dist", "./backend/cmd/api")
+	if err != nil {
+		t.Fatalf("hints failed: %v: %s", err, out)
+	}
+	want := "go=1.28\ngo_toolchain=1.28.2\npackage_json=1\nnode_file=v18\nnode_engines=>=18 <21\n"
+	if out != want {
+		t.Fatalf("hints:\n%s\nwant:\n%s", out, want)
+	}
+	// Files that lead outside the checkout are never read.
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("{\"engines\":{\"node\":\"12345\"}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(f.workspace, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(f.workspace, ".nvmrc")); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.run(t, nil, "hints", f.workspace, "react-static", "dist", ".")
+	if err != nil {
+		t.Fatalf("hints failed: %v: %s", err, out)
+	}
+	if strings.Contains(out, "12345") || strings.Contains(out, "package_json") {
+		t.Fatalf("hints followed a symlink:\n%s", out)
+	}
+}

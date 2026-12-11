@@ -6,12 +6,23 @@
 #   arvedeploy-toolchain status            JSON array, one object per toolchain
 #   arvedeploy-toolchain ensure <name>     install <name> only if it is missing
 #   arvedeploy-toolchain install <name>    (re)install the pinned version
+#   arvedeploy-toolchain ensure-version <go|node|php> <version>
+#                                          install that exact version next to
+#                                          the pinned one, only if missing
 #
 # Go, Node.js and PHP downloads are pinned and verified with SHA-256 and live
 # in ${TOOLCHAIN_DIR}; system packages are never touched, so other
 # applications on the host keep their own Go/Node/PHP. MariaDB (database
 # server for PHP apps) is the one exception: it comes from the signed Ubuntu
 # packages and runs as the system mariadb service, bound to localhost.
+#
+# ensure-version is for projects that ask for another version (go.mod,
+# .nvmrc, package.json engines or a version set in the dashboard). Those live
+# in ${TOOLCHAIN_DIR}/versions/<name>-<version> and are checked against the
+# checksum the project itself publishes for that release: dl.google.com's
+# .sha256 file for Go, SHASUMS256.txt on nodejs.org for Node.js, and the
+# SHA-256 digest GitHub records for the FrankenPHP release asset (Composer
+# stays pinned). The pinned toolchains above are never touched by it.
 set -eu
 
 TOOLCHAIN_DIR="${ARVEDEPLOY_TOOLCHAIN_DIR:-/opt/arvedeploy-toolchain}"
@@ -163,9 +174,15 @@ install_php() {
     x86_64) sha="${FRANKENPHP_SHA_X86_64}" ;;
     aarch64) sha="${FRANKENPHP_SHA_AARCH64}" ;;
   esac
+  install_php_into "${TOOLCHAIN_DIR}/php" "${FRANKENPHP_VERSION_PIN}" "${sha}"
+}
+
+# install_php_into <final dir> <FrankenPHP version> <sha256 of the binary>
+install_php_into() {
+  final="$1" fver="$2" sha="$3"
   tmp="$(mktemp -d "${TOOLCHAIN_DIR}/.tmp.php.XXXXXX")"
   mkdir -p "$tmp/php/bin" "$tmp/php/lib"
-  download_checked "https://github.com/php/frankenphp/releases/download/v${FRANKENPHP_VERSION_PIN}/frankenphp-linux-$(arch)" \
+  download_checked "https://github.com/php/frankenphp/releases/download/v${fver}/frankenphp-linux-$(arch)" \
     "$tmp/php/bin/frankenphp" "$sha"
   download_checked "https://getcomposer.org/download/${COMPOSER_VERSION_PIN}/composer.phar" \
     "$tmp/php/lib/composer.phar" "${COMPOSER_SHA}"
@@ -183,7 +200,7 @@ install_php() {
   cat > "$tmp/php/bin/php" <<EOF
 #!/bin/sh
 # ${PHP_WRAPPER_MARK}
-export PHP_BINARY="${TOOLCHAIN_DIR}/php/bin/php"
+export PHP_BINARY="${final}/bin/php"
 ini=""
 while [ "\$#" -gt 0 ]; do
   case "\$1" in
@@ -204,19 +221,19 @@ if [ -n "\${ini}" ]; then
   # A leading ":" keeps the default scan directory and adds this one.
   export PHP_INI_SCAN_DIR="\${PHP_INI_SCAN_DIR:-}:\${d}"
 fi
-exec "${TOOLCHAIN_DIR}/php/bin/frankenphp" php-cli "\$@"
+exec "${final}/bin/frankenphp" php-cli "\$@"
 EOF
   cat > "$tmp/php/bin/composer" <<EOF
 #!/bin/sh
-export PHP_BINARY="${TOOLCHAIN_DIR}/php/bin/php"
-exec "${TOOLCHAIN_DIR}/php/bin/frankenphp" php-cli "${TOOLCHAIN_DIR}/php/lib/composer.phar" "\$@"
+export PHP_BINARY="${final}/bin/php"
+exec "${final}/bin/frankenphp" php-cli "${final}/lib/composer.phar" "\$@"
 EOF
   chmod 0755 "$tmp/php/bin/php" "$tmp/php/bin/composer"
   "$tmp/php/bin/frankenphp" version >/dev/null 2>&1 || fail "downloaded FrankenPHP does not run on this host"
-  rm -rf "${TOOLCHAIN_DIR}/php.old"
-  [ ! -d "${TOOLCHAIN_DIR}/php" ] || mv "${TOOLCHAIN_DIR}/php" "${TOOLCHAIN_DIR}/php.old"
-  mv "$tmp/php" "${TOOLCHAIN_DIR}/php"
-  rm -rf "$tmp" "${TOOLCHAIN_DIR}/php.old"
+  rm -rf "${final}.old"
+  [ ! -d "${final}" ] || mv "${final}" "${final}.old"
+  mv "$tmp/php" "${final}"
+  rm -rf "$tmp" "${final}.old"
 }
 
 install_mariadb() {
@@ -232,6 +249,125 @@ install_mariadb() {
     [ "$i" -lt 60 ] || fail "MariaDB did not start"
     sleep 1
   done
+}
+
+# --- other versions (ensure-version) ----------------------------------------
+
+VERSIONS_DIR="${TOOLCHAIN_DIR}/versions"
+
+valid_version() {
+  name="$1" v="$2"
+  case "$name" in
+    go) printf '%s' "$v" | grep -Eq '^1\.[0-9]{1,3}(\.[0-9]{1,3})?$' || fail "invalid Go version: $v" ;;
+    node) printf '%s' "$v" | grep -Eq '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' || fail "invalid Node.js version: $v" ;;
+    php) printf '%s' "$v" | grep -Eq '^1\.[0-9]{1,3}\.[0-9]{1,3}$' || fail "invalid FrankenPHP version: $v" ;;
+    *) fail "ensure-version supports go, node and php" ;;
+  esac
+}
+
+# detect_version <name> <version>: succeeds when that exact version is
+# installed and runs.
+detect_version() {
+  d="${VERSIONS_DIR}/$1-$2"
+  case "$1" in
+    go)
+      [ -x "$d/bin/go" ] || return 1
+      [ "$("$d/bin/go" env GOVERSION 2>/dev/null)" = "go$2" ]
+      ;;
+    node)
+      [ -x "$d/bin/node" ] && [ -x "$d/bin/npm" ] || return 1
+      [ "$("$d/bin/node" -v 2>/dev/null)" = "v$2" ]
+      ;;
+    php)
+      [ -x "$d/bin/frankenphp" ] && [ -x "$d/bin/composer" ] || return 1
+      grep -q "${PHP_WRAPPER_MARK}" "$d/bin/php" 2>/dev/null || return 1
+      "$d/bin/frankenphp" version 2>/dev/null | grep -q "^FrankenPHP v\{0,1\}$2[^0-9]"
+      ;;
+  esac
+}
+
+# asset_digest <asset name> reads a GitHub release (JSON) on stdin and prints
+# the SHA-256 GitHub recorded for that asset. The JSON is flattened to one
+# "key":value per line; an asset's keys run from its "name" to its
+# "browser_download_url", with "digest" in between.
+asset_digest() {
+  tr -d ' \t\r\n' | tr ',{}' '\n\n\n' | awk -v n="\"name\":\"$1\"" '
+    $0 == n { f = 1; next }
+    f && /^"browser_download_url":/ { f = 0 }
+    f && /^"digest":"sha256:[0-9a-f]+"$/ { sub(/^"digest":"sha256:/, ""); sub(/"$/, ""); print; exit }'
+}
+
+fetch_text() {
+  curl -fsSL --retry 3 --connect-timeout 20 --max-filesize 4194304 "$@"
+}
+
+check_sha() {
+  printf '%s' "$1" | grep -Eq '^[0-9a-f]{64}$' || fail "$2"
+}
+
+install_version() {
+  name="$1" v="$2"
+  final="${VERSIONS_DIR}/${name}-${v}"
+  mkdir -p "${VERSIONS_DIR}"
+  chmod 0755 "${VERSIONS_DIR}"
+  case "$name" in
+    go)
+      case "$(arch)" in x86_64) a=amd64 ;; aarch64) a=arm64 ;; esac
+      file="go${v}.linux-${a}.tar.gz"
+      raw="$(fetch_text "https://dl.google.com/go/${file}.sha256")" \
+        || fail "Go ${v} is not published for linux-${a} (no checksum at dl.google.com)"
+      sha="$(printf '%s' "$raw" | tr -d ' \r\n')"
+      check_sha "$sha" "dl.google.com returned no valid checksum for ${file}"
+      tmp="$(mktemp -d "${TOOLCHAIN_DIR}/.tmp.go.XXXXXX")"
+      download_checked "https://dl.google.com/go/${file}" "$tmp/go.tgz" "$sha"
+      tar -C "$tmp" -xzf "$tmp/go.tgz"
+      [ -x "$tmp/go/bin/go" ] || fail "Go ${v} archive has no bin/go"
+      rm -rf "${final}"
+      mv "$tmp/go" "${final}"
+      rm -rf "$tmp"
+      ;;
+    node)
+      case "$(arch)" in x86_64) a=x64 ;; aarch64) a=arm64 ;; esac
+      file="node-v${v}-linux-${a}.tar.xz"
+      sums="$(fetch_text "https://nodejs.org/dist/v${v}/SHASUMS256.txt")" \
+        || fail "Node.js ${v} not found on nodejs.org"
+      sha="$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == f { print $1; exit }')"
+      check_sha "$sha" "nodejs.org lists no checksum for ${file}"
+      tmp="$(mktemp -d "${TOOLCHAIN_DIR}/.tmp.node.XXXXXX")"
+      download_checked "https://nodejs.org/dist/v${v}/${file}" "$tmp/node.txz" "$sha"
+      mkdir "$tmp/node"
+      tar -C "$tmp/node" --strip-components=1 -xJf "$tmp/node.txz"
+      [ -x "$tmp/node/bin/node" ] || fail "Node.js ${v} archive has no bin/node"
+      rm -rf "${final}"
+      mv "$tmp/node" "${final}"
+      rm -rf "$tmp"
+      ;;
+    php)
+      asset="frankenphp-linux-$(arch)"
+      release="$(fetch_text -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/php/frankenphp/releases/tags/v${v}")" \
+        || fail "FrankenPHP ${v} not found on GitHub"
+      # Flatten the JSON to one "key":value per line, then take the digest
+      # of the asset whose name is exactly the binary for this CPU.
+      sha="$(printf '%s' "$release" | asset_digest "${asset}")"
+      check_sha "$sha" "GitHub records no SHA-256 digest for ${asset} in FrankenPHP ${v}; pick a newer FrankenPHP release"
+      install_php_into "${final}" "$v" "$sha"
+      "${final}/bin/php" -r 'echo PHP_VERSION, "\n";' >/dev/null 2>&1 \
+        || { rm -rf "${final}"; fail "FrankenPHP ${v} has no working php-cli; pick a newer FrankenPHP release"; }
+      ;;
+  esac
+  detect_version "$name" "$v" || { rm -rf "${final}"; fail "${name} ${v} was installed but does not run on this host"; }
+}
+
+do_install_version() {
+  name="$1" v="$2"
+  mkdir -p "${TOOLCHAIN_DIR}" "${STATE_DIR}"
+  chmod 0755 "${TOOLCHAIN_DIR}"
+  exec 9>"${STATE_DIR}/${name}-${v}.lock"
+  flock 9
+  detect_version "$name" "$v" && return 0
+  install_version "$name" "$v"
+  echo "${name} ${v}: ${VERSIONS_DIR}/${name}-${v}"
 }
 
 # do_install runs with the toolchain directory writable. One install per
@@ -261,9 +397,12 @@ do_install() {
 # their read-only view through sudo. Run the install as its own transient unit
 # so /opt is writable, the same way arvedeploy-runtime creates groups.
 run_install() {
-  name="$1" mode="$2"
+  name="$1" mode="$2" version="${3:-}"
   # Fast path: nothing to do, no transient unit needed.
   if [ "${mode}" = ensure ] && [ -n "$("detect_${name}")" ]; then
+    return 0
+  fi
+  if [ "${mode}" = ensure-version ] && detect_version "${name}" "${version}"; then
     return 0
   fi
   if [ "$(id -u)" -eq 0 ] && [ -z "${ARVEDEPLOY_TOOLCHAIN_UNIT:-}" ] \
@@ -272,10 +411,14 @@ run_install() {
       --unit="arvedeploy-toolchain-${name}-$$" \
       --setenv=ARVEDEPLOY_TOOLCHAIN_UNIT=1 \
       --setenv=ARVEDEPLOY_TOOLCHAIN_DIR="${TOOLCHAIN_DIR}" \
-      -- "$(readlink -f "$0")" "${mode}" "${name}"
+      -- "$(readlink -f "$0")" "${mode}" "${name}" ${version:+"${version}"}
   fi
   [ "$(id -u)" -eq 0 ] || [ -n "${ARVEDEPLOY_TOOLCHAIN_DIR:-}" ] || fail "must run as root"
-  do_install "$name" "$mode"
+  if [ "${mode}" = ensure-version ]; then
+    do_install_version "$name" "$version"
+  else
+    do_install "$name" "$mode"
+  fi
 }
 
 status() {
@@ -308,11 +451,20 @@ status() {
     if [ -z "$state" ]; then
       if [ "$installed" = true ]; then state=ready; else state=missing; fi
     fi
+    # Other versions installed for projects that asked for them.
+    extra=""
+    if [ "$name" != mariadb ] && [ -d "${VERSIONS_DIR}" ]; then
+      for d in "${VERSIONS_DIR}/${name}-"*; do
+        [ -d "$d" ] || continue
+        [ -z "$extra" ] || extra="${extra},"
+        extra="${extra}\"$(json_escape "${d##*/"${name}"-}")\""
+      done
+    fi
     [ "$first" -eq 1 ] || printf ','
     first=0
-    printf '{"name":"%s","installed":%s,"version":"%s","path":"%s","source":"%s","state":"%s","error":"%s"}' \
+    printf '{"name":"%s","installed":%s,"version":"%s","path":"%s","source":"%s","state":"%s","error":"%s","versions":[%s]}' \
       "$name" "$installed" "$(json_escape "$version")" "$(json_escape "$path")" \
-      "$(json_escape "$source")" "$(json_escape "$state")" "$(json_escape "$err")"
+      "$(json_escape "$source")" "$(json_escape "$state")" "$(json_escape "$err")" "$extra"
   done
   printf ']\n'
 }
@@ -328,7 +480,12 @@ case "$command" in
     valid_name "$2"
     run_install "$2" "$command"
     ;;
+  ensure-version)
+    [ "$#" -eq 3 ] || fail "usage: ensure-version <go|node|php> <version>"
+    valid_version "$2" "$3"
+    run_install "$2" ensure-version "$3"
+    ;;
   *)
-    fail "usage: status | ensure <go|node|php> | install <go|node|php>"
+    fail "usage: status | ensure <go|node|php> | install <go|node|php> | ensure-version <go|node|php> <version>"
     ;;
 esac

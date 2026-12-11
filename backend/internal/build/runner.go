@@ -51,7 +51,19 @@ func (r *SystemRunner) Checkout(ctx context.Context, workspace, repoURL, sha, to
 }
 
 func (r *SystemRunner) Build(ctx context.Context, workspace string, spec Spec) (string, error) {
-	return r.run(ctx, "run", workspace, string(spec.Preset), spec.OutputDir, spec.BuildTarget)
+	args := []string{"run", workspace, string(spec.Preset), spec.OutputDir, spec.BuildTarget}
+	for _, kv := range [][2]string{{"go", spec.GoVersion}, {"node", spec.NodeVersion}, {"php", spec.PHPVersion}} {
+		if kv[1] != "" {
+			args = append(args, kv[0]+"="+kv[1])
+		}
+	}
+	return r.run(ctx, args...)
+}
+
+// Hints reads go.mod, .nvmrc/.node-version and package.json engines from
+// the checkout through the helper (the checkout belongs to root).
+func (r *SystemRunner) Hints(ctx context.Context, workspace string, spec Spec) (string, error) {
+	return r.run(ctx, "hints", workspace, string(spec.Preset), spec.OutputDir, spec.BuildTarget)
 }
 
 func (r *SystemRunner) Cleanup(ctx context.Context, workspace string) error {

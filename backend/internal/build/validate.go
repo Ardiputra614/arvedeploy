@@ -143,6 +143,12 @@ func SettingsFingerprint(p *models.Project) string {
 	if err != nil {
 		output = p.OutputDir
 	}
-	sum := sha256.Sum256([]byte("v1\x00" + string(p.Preset) + "\x00" + target + "\x00" + output))
+	key := "v1\x00" + string(p.Preset) + "\x00" + target + "\x00" + output
+	// Version settings are added only when set, so projects without them
+	// keep the fingerprint their staged builds were made with.
+	if p.GoVersion != "" || p.NodeVersion != "" || p.PHPVersion != "" {
+		key += "\x00versions\x00" + p.GoVersion + "\x00" + p.NodeVersion + "\x00" + p.PHPVersion
+	}
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }

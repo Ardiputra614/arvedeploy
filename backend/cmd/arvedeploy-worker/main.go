@@ -21,6 +21,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/models"
 	"github.com/arvedeploy/arvedeploy/internal/nginx"
 	"github.com/arvedeploy/arvedeploy/internal/runtime"
+	"github.com/arvedeploy/arvedeploy/internal/runtimever"
 	"github.com/arvedeploy/arvedeploy/internal/store"
 	"github.com/arvedeploy/arvedeploy/internal/traffic"
 	"github.com/arvedeploy/arvedeploy/internal/worker"
@@ -180,6 +181,7 @@ func main() {
 			},
 			TokenProvider: tokenProvider(st, githubApp, masterKey),
 			Logger:        logger,
+			Versions:      &runtimever.Resolver{},
 		}
 	}
 

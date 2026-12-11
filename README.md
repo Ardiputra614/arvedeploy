@@ -24,7 +24,7 @@ ARVEDEPLOY adalah panel deployment self-hosted untuk VPS, seperti Vercel versi r
 | WordPress | FrankenPHP (PHP 8) | Repo lengkap atau hanya `wp-content`; inti WordPress diunduh dan diverifikasi |
 
 - **Zero-downtime untuk semua jenis.** Go, Next.js, Laravel, dan WordPress: release baru dinyalakan di port baru, health check, traffic dipindah, release lama dihentikan setelah request berjalan selesai. Static: link release diganti atomik.
-- **Toolchain otomatis.** Go, Node.js, dan PHP (FrankenPHP + Composer) dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. MariaDB dipasang hanya bila kamu memilihnya di menu Toolchain. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
+- **Toolchain otomatis.** Go, Node.js, dan PHP (FrankenPHP + Composer) dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. Tiap proyek bisa memakai versi Go/Node/PHP sendiri (dari `go.mod`, `.nvmrc`, `package.json`, atau Pengaturan build), diunduh dan dicek checksum resmi saat dibutuhkan. MariaDB dipasang hanya bila kamu memilihnya di menu Toolchain. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
 - **Database per project, bila dipilih.** MariaDB (variabel `DB_*`) atau PostgreSQL (variabel `DATABASE_URL`), dipilih saat membuat proyek atau di Environment → **Database project**. Tiap proyek punya user database sendiri yang tidak bisa membuka database proyek lain.
 - Docker dan runtime lain belum didukung.
 
