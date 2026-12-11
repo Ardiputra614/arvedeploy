@@ -197,6 +197,7 @@ func (s *Server) Router() http.Handler {
 
 	mux.HandleFunc("POST /api/v1/projects/{id}/domains", s.requireAuth(s.handleCreateDomain))
 	mux.HandleFunc("GET /api/v1/projects/{id}/domains", s.requireAuth(s.handleListDomains))
+	mux.HandleFunc("DELETE /api/v1/projects/{id}", s.requireAuth(s.handleDeleteProject))
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/domains/{domain_id}", s.requireAuth(s.handleDeleteDomain))
 	mux.HandleFunc("POST /api/v1/projects/{id}/domains/{domain_id}/tls", s.requireAuth(s.handleIssueTLS))
 

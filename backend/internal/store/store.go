@@ -67,6 +67,10 @@ type Store interface {
 	CreateDomain(ctx context.Context, d *models.Domain) error
 	UpdateDomain(ctx context.Context, d *models.Domain) error
 	DeleteDomain(ctx context.Context, projectID, domainID string) error
+	// DeleteProject removes a project with its domains, deployments, logs,
+	// releases, environment variables and jobs, plus project-scoped
+	// memberships. Audit logs are kept. ErrNotFound when it does not exist.
+	DeleteProject(ctx context.Context, projectID string) error
 
 	// Deployments, Releases & Logs
 	CreateDeployment(ctx context.Context, d *models.Deployment) error

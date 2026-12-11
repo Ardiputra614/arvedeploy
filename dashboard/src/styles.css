@@ -310,3 +310,5 @@ a.muted:hover { color: var(--text); }
 /* Project terminal */
 .terminal-box { height: min(62vh, 560px); margin: 12px 20px 20px; padding: 8px; background: #16212c; border-radius: var(--radius-sm); overflow: hidden; }
 .terminal-box .xterm { height: 100%; }
+.danger-zone { border-color: #e9c3bb; }
+.danger-zone h3 { color: var(--danger); }
