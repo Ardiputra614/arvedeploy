@@ -73,19 +73,15 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   special file, dan output di luar workspace ditolak. Batas ukuran dan jumlah
   file berlaku pada staging dan archive.
 
-## 7. Terminal sandbox (fase lanjutan)
-- Terminal hanya per project yang diberikan.
-- Container dibuat on-demand, bukan satu container idle per project.
-- Non-root UID, read-only root filesystem bila memungkinkan, `no-new-privileges`, drop capabilities, PID/memory/CPU limits.
-- Tidak privileged, tidak host PID/network namespace, tidak Docker socket.
-- Mount hanya workspace project yang diperlukan; read-only untuk input dan tidak pernah mount release aktif writable.
-- Network egress deny-by-default atau allowlist.
-- Short-lived ticket terikat user/project/session; validasi WebSocket Origin.
-- Idle timeout 10 menit, max session 30 menit sebagai default awal.
-- Baseline 2 GB: satu sesi aktif global dan admission control.
-- Jangan log raw keystrokes secara default; simpan metadata sesi dan event administratif.
-
-Docker adalah lapisan isolasi praktis, bukan batas keamanan sempurna terhadap kode bermusuhan. Untuk multi-tenant hostile workloads, evaluasi gVisor, microVM, atau host terpisah.
+## 7. Terminal per proyek
+Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
+- Hanya owner server (role owner, scope global). Admin dan owner per proyek tidak bisa.
+- Shell dibuka lewat helper root `arvedeploy-runtime shell` sebagai unit systemd sementara `arvedeploy-term-*`, dengan identitas dan sandbox yang sama dengan aplikasinya: `DynamicUser` di grup proyek, `NoNewPrivileges`, tanpa capability, `ProtectSystem=strict`, `PrivateDevices`, `MemoryMax=512M`, `TasksMax=256`, `RuntimeMaxSec=1h`. Tanpa root dan tanpa sudo.
+- Working directory adalah release aktif dan hanya bisa dibaca; yang bisa ditulis hanya `/var/lib/arvedeploy/apps/<key>` (HOME) dan cache proyek. Environment proyek ditulis ke file 0600 per sesi dan dihapus saat sesi selesai.
+- Koneksi WebSocket memakai cookie sesi dan wajib Origin yang sama dengan alamat panel (cookie juga `SameSite=Lax`).
+- Idle timeout 10 menit, batas sesi 30 menit, ditutup saat logout atau saat sesi login berakhir (dicek tiap 30 detik), satu terminal sekaligus per server.
+- Audit log mencatat `terminal.open` dan `terminal.close` (proyek, release, alasan, durasi). Ketikan tidak direkam.
+- Akses jaringan keluar sama dengan aplikasinya; belum ada allowlist egress.
 
 ## 7.1 Isolasi runtime native
 - Artifact tidak pernah dieksekusi oleh worker sebagai `arvedeploy` atau root.
