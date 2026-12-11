@@ -106,6 +106,25 @@ export interface GitHubAppStatus {
   installations: GitHubInstallation[];
 }
 
+export interface HTTPSSettings {
+  ssl_mode: string;
+  email_set: boolean;
+  /** "env" when ARVEDEPLOY_ACME_EMAIL is set, "dashboard" when saved here. */
+  source: '' | 'env' | 'dashboard';
+  can_edit: boolean;
+  can_manage: boolean;
+  /** Only returned to server managers. */
+  acme_email?: string;
+}
+
+/** httpsErrorMessage turns the API's missing-email error into a dashboard hint. */
+export function httpsErrorMessage(message: string): string {
+  if (message.includes('email is not set')) {
+    return "Email Let's Encrypt belum diisi. Isi dulu di Pengaturan > HTTPS, lalu klik Buat HTTPS lagi.";
+  }
+  return message;
+}
+
 export interface AuthProviders {
   password: boolean;
   github: { web: boolean; device: boolean };

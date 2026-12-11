@@ -59,8 +59,11 @@ type Worker struct {
 	CancelPollInterval time.Duration
 	// Certs issues HTTPS certificates for new domains after a successful
 	// deployment when AutoTLS is true (ARVEDEPLOY_SSL_MODE=auto).
-	Certs   CertIssuer
-	AutoTLS bool
+	Certs CertIssuer
+	// CertRoot is where certbot keeps live certificates (default
+	// /etc/letsencrypt/live); used to check the service user can see them.
+	CertRoot string
+	AutoTLS  bool
 }
 
 func (w *Worker) sleep(ctx context.Context, d time.Duration) {

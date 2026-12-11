@@ -32,6 +32,8 @@ func newTestServer(t *testing.T, st store.Store) *Server {
 		MaxArtifactBytes: 1 << 20,
 		ReleasesDir:      t.TempDir(),
 		DataDir:          t.TempDir(),
+		// Never look at the machine's real /etc/letsencrypt in tests.
+		CertRoot: t.TempDir(),
 	}
 	srv, err := NewServer(cfg, st, testMetrics{}, slog.Default())
 	if err != nil {

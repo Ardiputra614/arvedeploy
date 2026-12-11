@@ -30,6 +30,8 @@ type MemoryStore struct {
 	nextLogID     int64
 	// cancelRequests holds deployments a user asked to stop while running.
 	cancelRequests map[string]time.Time
+	// settings holds server settings changed from the dashboard.
+	settings map[string]string
 }
 
 func NewMemoryStore() *MemoryStore {

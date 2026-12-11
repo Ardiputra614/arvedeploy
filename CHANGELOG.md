@@ -5,6 +5,25 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12)
+- Email Let's Encrypt bisa diisi dari dashboard di **Pengaturan > HTTPS**
+  (hanya owner server). API dan worker membacanya setiap kali meminta
+  sertifikat, jadi tidak perlu edit file env atau restart. Bila
+  `ARVEDEPLOY_ACME_EMAIL` diisi di `/etc/arvedeploy/arvedeploy.env`, nilai itu
+  tetap dipakai dan kolom di dashboard hanya menampilkannya.
+- Tombol **Buat HTTPS** nonaktif selama email belum diisi, dan tab Domain
+  menunjuk ke Pengaturan. Deploy tanpa email tidak menandai domain gagal;
+  domain tetap menunggu sampai email diisi.
+
+### Fixed (2026-12)
+- Sertifikat yang sudah terbit kini benar-benar dipakai nginx. certbot
+  menyimpan `/etc/letsencrypt/live` dan `archive` dengan mode 0700, jadi
+  API dan worker (user `arvedeploy`) tidak bisa melihat sertifikatnya dan
+  config situs tetap tanpa `listen 443`. Installer dan wrapper certbot kini
+  memberi user `arvedeploy` akses lewat saja (ACL `u:arvedeploy:x`, kunci
+  privat tetap 0600 root). Bila aksesnya belum ada, Buat HTTPS dan log
+  deploy menjelaskan perintah perbaikannya, bukan menandai HTTPS aktif.
+
 ### Fixed (2026-12)
 - Deploy tidak lagi macet di status STARTING (atau status berjalan lain)
   setelah worker di-restart di tengah deploy, misalnya oleh

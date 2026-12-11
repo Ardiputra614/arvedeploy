@@ -201,15 +201,20 @@ func main() {
 
 		DrainTimeout: cfg.DrainTimeout,
 		AutoTLS:      cfg.SSLMode == "auto",
+		CertRoot:     cfg.CertRoot,
 	}
-	if cfg.ACMEEmail != "" {
-		w.Certs = &acme.Issuer{
-			Email:    cfg.ACMEEmail,
-			CertRoot: cfg.CertRoot,
-			Webroot:  cfg.CertbotWebroot,
-			Bin:      cfg.CertbotBin,
-			Runner:   acme.ExecRunner{Sudo: cfg.NginxUseSudo},
-		}
+	// The Let's Encrypt email may be saved from the dashboard after the
+	// worker started, so it is read again for every certificate request.
+	w.Certs = &acme.Issuer{
+		Email: cfg.ACMEEmail,
+		EmailFunc: func(ctx context.Context) (string, error) {
+			email, _, err := store.ACMEEmail(ctx, st, "")
+			return email, err
+		},
+		CertRoot: cfg.CertRoot,
+		Webroot:  cfg.CertbotWebroot,
+		Bin:      cfg.CertbotBin,
+		Runner:   acme.ExecRunner{Sudo: cfg.NginxUseSudo},
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

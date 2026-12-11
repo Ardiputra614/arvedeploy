@@ -16,6 +16,8 @@ import {
   TERMINAL_STATUSES,
   NATIVE_PRESETS,
   presetLabel,
+  HTTPSSettings,
+  httpsErrorMessage,
 } from './api';
 import FileManager from './FileManager';
 import BuildSettings from './BuildSettings';
@@ -25,6 +27,7 @@ import NewProject from './NewProject';
 import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
+import HttpsSettingsCard from './HttpsSettings';
 
 type Page = 'projects' | 'project' | 'monitoring' | 'toolchains' | 'settings';
 type Tab = 'overview' | 'deployments' | 'logs' | 'domains' | 'environment' | 'files';
@@ -126,6 +129,7 @@ export default function App() {
   const [ghApp, setGhApp] = useState<GitHubAppStatus | null>(null);
   const [ghLegacy, setGhLegacy] = useState<GitHubConnection | null>(null);
   const [ghRepos, setGhRepos] = useState<GitHubRepo[]>([]);
+  const [httpsSettings, setHttpsSettings] = useState<HTTPSSettings | null>(null);
 
   const [confirmAction, setConfirmAction] = useState<{ title: string; onConfirm: () => Promise<void> } | null>(null);
   const [newDomain, setNewDomain] = useState('');
@@ -142,11 +146,13 @@ export default function App() {
 
   const loadDashboardData = useCallback(async (projId?: string) => {
     try {
-      const [projRes, monRes, notifRes] = await Promise.all([
+      const [projRes, monRes, notifRes, httpsRes] = await Promise.all([
         apiFetch<{ projects: Project[] | null }>('/api/v1/projects'),
         apiFetch<ServerMonitoring>('/api/v1/monitoring/server').catch(() => null),
         apiFetch<{ notifications: NotificationItem[] | null }>('/api/v1/notifications').catch(() => ({ notifications: [] })),
+        apiFetch<HTTPSSettings>('/api/v1/settings/https').catch(() => null),
       ]);
+      setHttpsSettings(httpsRes);
       const list = projRes.projects || [];
       setProjects(list);
       setServerStats(monRes);
@@ -630,7 +636,14 @@ export default function App() {
                     }
                   }}>Tambah domain</button>
                 </div>
-                <p className="muted small">Arahkan A record domain ke IP server ini. HTTPS dibuat otomatis bila SSL mode = auto.</p>
+                <p className="muted small">Arahkan A record domain ke IP server ini. HTTPS dibuat otomatis setelah deploy bila SSL mode = auto dan email Let&apos;s Encrypt sudah diisi.</p>
+                {httpsSettings && !httpsSettings.email_set && httpsSettings.ssl_mode !== 'off' && (
+                  <div className="row" style={{ marginBottom: 8 }}>
+                    <span className="badge warn">HTTPS belum aktif</span>
+                    <span className="muted small">Email Let&apos;s Encrypt belum diisi, jadi sertifikat belum bisa dibuat.</span>
+                    <button className="nav-btn bordered small" onClick={() => go('settings')}>Isi di Pengaturan</button>
+                  </div>
+                )}
                 <table>
                   <thead><tr><th>Domain</th><th>HTTPS</th><th /></tr></thead>
                   <tbody>
@@ -640,14 +653,19 @@ export default function App() {
                         <td><span className={`badge ${dom.tls_status === 'active' ? 'ok' : dom.tls_status === 'failed' ? 'err' : 'warn'}`}>{dom.tls_status === 'active' ? 'aktif' : dom.tls_status === 'failed' ? 'gagal' : 'menunggu'}</span></td>
                         <td className="actions">
                           {dom.tls_status !== 'active' && (
-                            <button className="nav-btn bordered small" onClick={async () => {
-                              try {
-                                await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}/tls`, { method: 'POST' });
-                              } catch (e) {
-                                setError((e as Error).message);
-                              }
-                              await loadDashboardData(selectedProjectId);
-                            }}>Buat HTTPS</button>
+                            <button
+                              className="nav-btn bordered small"
+                              disabled={!!httpsSettings && (!httpsSettings.email_set || httpsSettings.ssl_mode === 'off')}
+                              title={httpsSettings && !httpsSettings.email_set ? "Isi email Let's Encrypt di Pengaturan > HTTPS dulu" : undefined}
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}/tls`, { method: 'POST' });
+                                } catch (e) {
+                                  setError(httpsErrorMessage((e as Error).message));
+                                }
+                                await loadDashboardData(selectedProjectId);
+                              }}
+                            >Buat HTTPS</button>
                           )}
                           <button className="danger small" onClick={() => confirm(`Hapus domain ${dom.hostname}?`, async () => {
                             await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}`, { method: 'DELETE' });
@@ -761,13 +779,14 @@ export default function App() {
 
         {page === 'settings' && (
           <>
-            <div className="page-head"><div><h1>Pengaturan</h1><p>GitHub dan server.</p></div></div>
+            <div className="page-head"><div><h1>Pengaturan</h1><p>GitHub, HTTPS, dan server.</p></div></div>
             <GitHubSettings
               app={ghApp}
               legacy={ghLegacy}
               onChanged={async () => { await loadGitHub(); }}
               confirm={confirm}
             />
+            <HttpsSettingsCard settings={httpsSettings} onSaved={setHttpsSettings} />
             <div className="card">
               <h3>Server</h3>
               <dl className="facts">

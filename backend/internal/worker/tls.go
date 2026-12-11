@@ -2,10 +2,13 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/arvedeploy/arvedeploy/internal/acme"
 	"github.com/arvedeploy/arvedeploy/internal/models"
+	"github.com/arvedeploy/arvedeploy/internal/traffic"
 )
 
 // CertIssuer requests a TLS certificate for a hostname (HTTP-01 via nginx).
@@ -33,12 +36,24 @@ func (w *Worker) issuePendingCertificates(ctx context.Context, proj *models.Proj
 			continue
 		}
 		expires, err := w.Certs.Issue(ctx, dom.Hostname)
+		if errors.Is(err, acme.ErrEmailNotConfigured) {
+			// Nothing was requested; keep the domains pending so the next
+			// deploy, or Buat HTTPS, requests them once the email is set.
+			logStep("warn", "HTTPS not requested: set the Let's Encrypt email in Settings > HTTPS, then click Buat HTTPS in the Domain tab")
+			break
+		}
 		now := time.Now().UTC()
 		dom.LastCheckedAt = &now
 		if err != nil {
 			dom.TLSStatus = "failed"
 			_ = w.Store.UpdateDomain(ctx, dom)
 			logStep("warn", fmt.Sprintf("HTTPS certificate for %s failed; site stays on HTTP until retried: %v", dom.Hostname, err))
+			continue
+		}
+		if errors.Is(traffic.CheckCertificate(w.CertRoot, dom.Hostname), traffic.ErrCertificateUnreadable) {
+			dom.TLSStatus = "failed"
+			_ = w.Store.UpdateDomain(ctx, dom)
+			logStep("warn", fmt.Sprintf("HTTPS certificate for %s was issued, but %v", dom.Hostname, traffic.ErrCertificateUnreadable))
 			continue
 		}
 		dom.TLSStatus = "active"

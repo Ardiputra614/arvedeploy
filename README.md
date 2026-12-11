@@ -83,7 +83,7 @@ Catat password itu: setelah akun dibuat, password tidak disimpan lagi di server.
 | `--admin-password PASS` | ditanyakan / dibuat | Minimal 12 karakter |
 | `--panel-port PORT\|random\|classic` | `random` (instalasi baru) | Port panel; `classic` = panel di port 80 |
 | `--domain HOSTNAME` | — | Domain panel (opsional) |
-| `--acme-email EMAIL` | — | Email Let's Encrypt untuk HTTPS |
+| `--acme-email EMAIL` | — | Email Let's Encrypt untuk HTTPS (bisa diisi nanti di Pengaturan > HTTPS) |
 | `--ssl auto\|manual\|off` | `auto` | Mode TLS |
 | `--access both\|domain\|ip` | `both` | Mode akses panel |
 | `--skip-toolchain` | mati | Jangan unduh Go/Node saat instalasi |
