@@ -266,6 +266,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/restart", s.requireAuth(s.handleProjectControl("restart")))
 	mux.HandleFunc("POST /api/v1/projects/{id}/stop", s.requireAuth(s.handleProjectControl("stop")))
 	mux.HandleFunc("POST /api/v1/projects/{id}/start", s.requireAuth(s.handleProjectControl("start")))
+	mux.HandleFunc("GET /api/v1/projects/{id}/app-logs", s.requireAuth(s.handleAppLogs))
 	mux.HandleFunc("GET /api/v1/projects/{id}/terminal", s.requireAuth(s.handleTerminal))
 	mux.HandleFunc("GET /api/v1/projects/{id}/files", s.requireAuth(s.handleListFiles))
 	mux.HandleFunc("GET /api/v1/projects/{id}/files/content", s.requireAuth(s.handleReadFile))
