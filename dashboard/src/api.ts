@@ -126,7 +126,23 @@ export function httpsErrorMessage(message: string): string {
   if (message.includes('email is not set')) {
     return "Email Let's Encrypt belum diisi. Isi dulu di Pengaturan > HTTPS, lalu klik Buat HTTPS lagi.";
   }
+  if (message.includes('certificate request is already running')) {
+    return 'Sertifikat lain sedang dibuat. Tunggu sampai selesai, lalu coba lagi.';
+  }
+  if (message === 'certificate issuance failed') {
+    return "Let's Encrypt belum bisa membuat sertifikat. Pastikan A record domain sudah mengarah ke IP server ini dan port 80 terbuka, lalu coba lagi.";
+  }
   return message;
+}
+
+/**
+ * lostWhileWaiting is true when the browser stopped waiting for a long
+ * request (proxy timeout or dropped connection) without an answer from the
+ * API itself. The server may still be working on it.
+ */
+export function lostWhileWaiting(e: unknown): boolean {
+  if (e instanceof TypeError) return true;
+  return /^Request failed \((502|503|504)\)$/.test((e as Error)?.message || '');
 }
 
 export interface AuthProviders {
@@ -194,6 +210,14 @@ export interface Domain {
   hostname: string;
   tls_status: string;
   verification_status: string;
+  /** Set by the server each time it finishes a certificate attempt. */
+  last_checked_at?: string;
+  expires_at?: string;
+  /** A "Buat HTTPS" request for this domain is running on the server. */
+  issuing?: boolean;
+  issuing_for_seconds?: number;
+  /** Browser time the running request started (set when loaded, not sent by the API). */
+  issuing_started_at?: number;
 }
 
 export interface EnvVar {

@@ -160,7 +160,7 @@ export default function FileManager({ projectId, confirm }: Props) {
       <p className="muted small" style={{ margin: '12px 20px 4px' }}>
         Data permanen aplikasi (upload, storage, SQLite). Tidak berubah saat deploy. Kode aplikasi diatur lewat Git. Maksimal 50 MB per file.
       </p>
-      <table>
+      <table className="stack">
         <thead><tr><th>Nama</th><th className="hide-sm">Ukuran</th><th className="hide-sm">Diubah</th><th /></tr></thead>
         <tbody>
           {dir !== '/' && (
@@ -172,7 +172,7 @@ export default function FileManager({ projectId, confirm }: Props) {
             const path = join(dir, e.name);
             return (
               <tr key={e.name}>
-                <td>
+                <td className="cell-main">
                   <button className="file-name" onClick={() => void open(e)} disabled={e.type === 'symlink' || e.type === 'other'}>
                     <Icon dir={e.type === 'dir'} />{e.name}{e.type === 'symlink' && <span className="faint small">(symlink)</span>}
                   </button>

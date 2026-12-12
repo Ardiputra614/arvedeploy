@@ -18,6 +18,7 @@ import {
   presetLabel,
   HTTPSSettings,
   httpsErrorMessage,
+  lostWhileWaiting,
 } from './api';
 import FileManager from './FileManager';
 import BuildSettings from './BuildSettings';
@@ -103,6 +104,18 @@ function timeAgo(iso?: string): string {
   return `${Math.round(s / 86400)} hari lalu`;
 }
 
+interface IssuingTLS {
+  projectId: string;
+  hostname: string;
+  startedAt: number;
+}
+
+const PAGE_TITLE: Record<string, string> = {
+  projects: 'Project', monitoring: 'Monitoring', toolchains: 'Toolchain', settings: 'Pengaturan',
+};
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
 function projectURL(domains: Domain[] | undefined): string {
   const d = domains?.[0];
   if (!d) return '';
@@ -142,6 +155,10 @@ export default function App() {
 
   const [confirmAction, setConfirmAction] = useState<{ title: string; onConfirm: () => Promise<void> } | null>(null);
   const [newDomain, setNewDomain] = useState('');
+  // "Buat HTTPS" requests in flight, by domain id. Kept here so the loading
+  // state survives switching tabs or projects while certbot runs.
+  const [issuing, setIssuing] = useState<Record<string, IssuingTLS>>({});
+  const [clock, setClock] = useState(() => Date.now());
   const [envKey, setEnvKey] = useState('');
   const [envVal, setEnvVal] = useState('');
   const [envScope, setEnvScope] = useState<'runtime' | 'build'>('runtime');
@@ -172,7 +189,11 @@ export default function App() {
           apiFetch<{ deployments: Deployment[] | null }>(`/api/v1/projects/${p.id}/deployments`).catch(() => ({ deployments: [] })),
           apiFetch<{ domains: Domain[] | null }>(`/api/v1/projects/${p.id}/domains`).catch(() => ({ domains: [] })),
         ]);
-        return [p.id, dep.deployments || [], dom.domains || []] as const;
+        const loadedAt = Date.now();
+        const doms = (dom.domains || []).map((d) => (d.issuing
+          ? { ...d, issuing_started_at: loadedAt - (d.issuing_for_seconds || 0) * 1000 }
+          : d));
+        return [p.id, dep.deployments || [], doms] as const;
       }));
       setProjDeployments(Object.fromEntries(perProject.map(([id, d]) => [id, d] as const)));
       setProjDomains(Object.fromEntries(perProject.map(([id, , d]) => [id, d] as const)));
@@ -347,6 +368,93 @@ export default function App() {
     }
   }
 
+  // Requests started from this page, plus any the server reports as running
+  // (started before a reload or from another tab).
+  const serverJobs = useMemo(() => {
+    const out: Record<string, IssuingTLS> = {};
+    for (const [projectId, list] of Object.entries(projDomains)) {
+      for (const d of list) {
+        if (d.issuing) out[d.id] = { projectId, hostname: d.hostname, startedAt: d.issuing_started_at || Date.now() };
+      }
+    }
+    return out;
+  }, [projDomains]);
+  const tlsJobs = useMemo(() => ({ ...serverJobs, ...issuing }), [serverJobs, issuing]);
+  const issuingCount = Object.keys(tlsJobs).length;
+  // A request this page did not start: refresh until the server finishes it.
+  const watchingServer = Object.keys(serverJobs).some((id) => !issuing[id]);
+  useEffect(() => {
+    if (!user || !watchingServer) return;
+    const t = window.setInterval(() => void loadDashboardData(), 4000);
+    return () => window.clearInterval(t);
+  }, [user, watchingServer, loadDashboardData]);
+
+  // Tick once a second while a certificate is being requested, for the
+  // elapsed time on the button.
+  useEffect(() => {
+    if (!issuingCount) return;
+    setClock(Date.now());
+    const t = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [issuingCount]);
+
+  // The sidebar is a drawer on phones: Escape closes it and the page behind
+  // it does not scroll while it is open.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [menuOpen]);
+
+  // After the proxy stopped waiting, the server still finishes the request.
+  // Watch the domain until the server records a new attempt.
+  async function waitForTLSResult(projectId: string, dom: Domain): Promise<Domain | null> {
+    const deadline = Date.now() + 6 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await sleep(4000);
+      try {
+        const res = await apiFetch<{ domains: Domain[] | null }>(`/api/v1/projects/${projectId}/domains`);
+        const now = (res.domains || []).find((d) => d.id === dom.id);
+        if (!now) return null;
+        if (now.last_checked_at && now.last_checked_at !== dom.last_checked_at) return now;
+      } catch {
+        // API briefly unavailable (nginx reload); try again.
+      }
+    }
+    return null;
+  }
+
+  async function issueTLS(projectId: string, dom: Domain) {
+    if (tlsJobs[dom.id] || Object.keys(tlsJobs).length > 0) return;
+    setIssuing((m) => ({ ...m, [dom.id]: { projectId, hostname: dom.hostname, startedAt: Date.now() } }));
+    try {
+      await apiFetch(`/api/v1/projects/${projectId}/domains/${dom.id}/tls`, { method: 'POST' });
+      setNotice(`HTTPS untuk ${dom.hostname} sudah aktif.`);
+    } catch (e) {
+      if (!lostWhileWaiting(e)) {
+        setError(httpsErrorMessage((e as Error).message));
+      } else {
+        const result = await waitForTLSResult(projectId, dom);
+        if (result?.tls_status === 'active') setNotice(`HTTPS untuk ${dom.hostname} sudah aktif.`);
+        else if (result?.tls_status === 'failed') setError(`HTTPS untuk ${dom.hostname} gagal dibuat. ${httpsErrorMessage('certificate issuance failed')}`);
+        else setNotice(`Sertifikat untuk ${dom.hostname} masih diproses di server. Statusnya di tab Domain berubah sendiri setelah selesai.`);
+      }
+    } finally {
+      setIssuing((m) => {
+        const next = { ...m };
+        delete next[dom.id];
+        return next;
+      });
+      await loadDashboardData();
+    }
+  }
+
   function openProject(id: string, t: Tab = 'overview') {
     setLogDeploymentId('');
     setTab(t);
@@ -434,8 +542,18 @@ export default function App() {
         </div>
       </aside>
 
+      {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+
       <main className="main">
-        <button className="nav-btn bordered menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-label="Menu">Menu</button>
+        <div className="topbar">
+          <button className="menu-toggle" onClick={() => setMenuOpen((v) => !v)} aria-label={menuOpen ? 'Tutup menu' : 'Buka menu'} aria-expanded={menuOpen}>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M3 5.5h14M3 10h14M3 14.5h14" />
+            </svg>
+          </button>
+          <span className="topbar-title">{page === 'project' ? selectedProject?.name || 'Project' : PAGE_TITLE[page]}</span>
+          {issuingCount > 0 && <span className="badge warn pulse topbar-badge">Membuat HTTPS</span>}
+        </div>
 
         {notice && (
           <div className="card notice" role="status">
@@ -462,7 +580,7 @@ export default function App() {
             {(showNew || projects.length === 0) && newProject}
             {projects.length > 0 && (
               <div className="card flush">
-                <table>
+                <table className="stack">
                   <thead>
                     <tr><th>Project</th><th>Status</th><th className="hide-sm">Alamat</th><th className="hide-sm">Deploy terakhir</th><th /></tr>
                   </thead>
@@ -473,7 +591,7 @@ export default function App() {
                       const st = projectStatus(p);
                       return (
                         <tr key={p.id} className="clickable" onClick={() => openProject(p.id)}>
-                          <td>
+                          <td className="cell-main">
                             <div className="project-name">{p.name}</div>
                             <div className="project-sub">{presetLabel(p.preset)}{p.repo_full_name ? ` · ${p.repo_full_name}` : ''}</div>
                           </td>
@@ -511,11 +629,11 @@ export default function App() {
             {notifications.length > 0 && (
               <div className="card">
                 <h3>Aktivitas terbaru</h3>
-                <table>
+                <table className="stack">
                   <tbody>
                     {notifications.slice(0, 6).map((n) => (
                       <tr key={n.id}>
-                        <td style={{ width: 110 }}>
+                        <td className="cell-badge" style={{ width: 110 }}>
                           <span className={`badge ${n.severity === 'critical' ? 'err' : n.severity === 'warning' ? 'warn' : ''}`}>{n.severity === 'critical' ? 'penting' : n.severity === 'warning' ? 'peringatan' : 'info'}</span>
                         </td>
                         <td><strong>{n.title}</strong> <span className="muted">{n.message}</span></td>
@@ -582,6 +700,7 @@ export default function App() {
               {TABS.filter((t) => (!t.native || isNative) && (!t.owner || isServerOwner)).map((t) => (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
                   {t.label}
+                  {t.id === 'domains' && Object.values(tlsJobs).some((j) => j.projectId === selectedProjectId) && <span className="spinner" aria-label="Membuat HTTPS" />}
                 </button>
               ))}
             </div>
@@ -636,20 +755,20 @@ export default function App() {
 
             {tab === 'deployments' && (
               <div className="card flush">
-                <table>
+                <table className="stack">
                   <thead><tr><th>Commit</th><th>Pemicu</th><th>Status</th><th className="hide-sm">Mulai</th><th /></tr></thead>
                   <tbody>
                     {deployments.map((d) => (
                       <tr key={d.id}>
-                        <td>
+                        <td className="cell-main">
                           {selectedProject.repo_full_name && /^[0-9a-f]{40}$/i.test(d.commit_sha) ? (
                             <a className="link" href={`https://github.com/${selectedProject.repo_full_name}/commit/${d.commit_sha}`} target="_blank" rel="noreferrer"><code>{d.commit_sha.slice(0, 7)}</code></a>
                           ) : <code>{d.commit_sha.slice(0, 8)}</code>}
                           {d.release_id && d.release_id === liveRelease && <span className="badge ok" style={{ marginLeft: 8 }}>aktif</span>}
                           {d.commit_message && <div className="muted small">{d.commit_message}</div>}
                         </td>
-                        <td>{triggerLabel(d.trigger_type)}</td>
-                        <td>
+                        <td data-label="Pemicu">{triggerLabel(d.trigger_type)}</td>
+                        <td data-label="Status">
                           <span className={`badge ${statusBadge(d.status)}`}>{isRunning(d) && d.status !== 'QUEUED' ? stepLabel(d) : statusText(d.status)}</span>
                           {d.error_message && <div className="muted small" style={{ marginTop: 4 }}>{d.error_message}</div>}
                         </td>
@@ -703,7 +822,7 @@ export default function App() {
               <div className="card">
                 <h3>Domain &amp; HTTPS</h3>
                 <div className="row" style={{ marginBottom: 8 }}>
-                  <input placeholder="app.example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} style={{ minWidth: 260 }} />
+                  <input className="grow" placeholder="app.example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} aria-label="Domain baru" />
                   <button className="primary" onClick={async () => {
                     if (!selectedProjectId || !newDomain) return;
                     try {
@@ -726,36 +845,53 @@ export default function App() {
                     <button className="nav-btn bordered small" onClick={() => go('settings')}>Isi di Pengaturan</button>
                   </div>
                 )}
-                <table>
+                {Object.entries(tlsJobs).filter(([, job]) => job.projectId === selectedProjectId).map(([id, job]) => (
+                  <div key={id} className="tls-progress" role="status" aria-live="polite">
+                    <span className="spinner" aria-hidden="true" />
+                    <div>
+                      <strong>Membuat HTTPS untuk {job.hostname}…</strong>
+                      <div className="muted small">
+                        Meminta sertifikat ke Let&apos;s Encrypt, lalu memuat ulang nginx. Biasanya 10 sampai 60 detik
+                        ({Math.max(0, Math.round((clock - job.startedAt) / 1000))} detik berjalan). Kamu boleh pindah halaman, prosesnya tetap jalan di server.
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <table className="stack">
                   <thead><tr><th>Domain</th><th>HTTPS</th><th /></tr></thead>
                   <tbody>
-                    {domains.map((dom) => (
-                      <tr key={dom.id}>
-                        <td><a className="link" href={`${dom.tls_status === 'active' ? 'https' : 'http'}://${dom.hostname}`} target="_blank" rel="noreferrer">{dom.hostname}</a></td>
-                        <td><span className={`badge ${dom.tls_status === 'active' ? 'ok' : dom.tls_status === 'failed' ? 'err' : 'warn'}`}>{dom.tls_status === 'active' ? 'aktif' : dom.tls_status === 'failed' ? 'gagal' : 'menunggu'}</span></td>
-                        <td className="actions">
-                          {dom.tls_status !== 'active' && (
-                            <button
-                              className="nav-btn bordered small"
-                              disabled={!!httpsSettings && (!httpsSettings.email_set || httpsSettings.ssl_mode === 'off')}
-                              title={httpsSettings && !httpsSettings.email_set ? "Isi email Let's Encrypt di Pengaturan > HTTPS dulu" : undefined}
-                              onClick={async () => {
-                                try {
-                                  await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}/tls`, { method: 'POST' });
-                                } catch (e) {
-                                  setError(httpsErrorMessage((e as Error).message));
-                                }
-                                await loadDashboardData(selectedProjectId);
-                              }}
-                            >Buat HTTPS</button>
-                          )}
-                          <button className="danger small" onClick={() => confirm(`Hapus domain ${dom.hostname}?`, async () => {
-                            await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}`, { method: 'DELETE' });
-                            await loadDashboardData(selectedProjectId);
-                          })}>Hapus</button>
-                        </td>
-                      </tr>
-                    ))}
+                    {domains.map((dom) => {
+                      const job = tlsJobs[dom.id];
+                      const emailMissing = !!httpsSettings && !httpsSettings.email_set;
+                      const sslOff = httpsSettings?.ssl_mode === 'off';
+                      return (
+                        <tr key={dom.id}>
+                          <td className="cell-main"><a className="link" href={`${dom.tls_status === 'active' ? 'https' : 'http'}://${dom.hostname}`} target="_blank" rel="noreferrer">{dom.hostname}</a></td>
+                          <td data-label="HTTPS">
+                            {job
+                              ? <span className="badge warn pulse">memproses</span>
+                              : <span className={`badge ${dom.tls_status === 'active' ? 'ok' : dom.tls_status === 'failed' ? 'err' : 'warn'}`}>{dom.tls_status === 'active' ? 'aktif' : dom.tls_status === 'failed' ? 'gagal' : 'menunggu'}</span>}
+                          </td>
+                          <td className="actions">
+                            {(dom.tls_status !== 'active' || job) && (
+                              <button
+                                className={`nav-btn bordered small ${job ? 'is-loading' : ''}`}
+                                disabled={!!job || issuingCount > 0 || emailMissing || sslOff}
+                                aria-busy={!!job}
+                                title={job ? undefined : emailMissing ? "Isi email Let's Encrypt di Pengaturan > HTTPS dulu" : issuingCount > 0 ? 'Tunggu sertifikat yang sedang dibuat selesai dulu' : undefined}
+                                onClick={() => void issueTLS(selectedProjectId, dom)}
+                              >
+                                {job ? <><span className="spinner" aria-hidden="true" />Membuat HTTPS…</> : 'Buat HTTPS'}
+                              </button>
+                            )}
+                            <button className="danger small" disabled={!!job} onClick={() => confirm(`Hapus domain ${dom.hostname}?`, async () => {
+                              await apiFetch(`/api/v1/projects/${selectedProjectId}/domains/${dom.id}`, { method: 'DELETE' });
+                              await loadDashboardData(selectedProjectId);
+                            })}>Hapus</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {domains.length === 0 && <tr><td colSpan={3} className="muted">Belum ada domain.</td></tr>}
                   </tbody>
                 </table>
@@ -775,8 +911,8 @@ export default function App() {
                 <h3>Environment variables</h3>
                 <p className="muted small">Disimpan terenkripsi dan selalu disamarkan. Berlaku setelah deploy berikutnya{isNative ? ' atau Restart' : ''}.</p>
                 <div className="row" style={{ marginBottom: 12 }}>
-                  <input placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} />
-                  <input type="password" placeholder="Nilai" value={envVal} onChange={(e) => setEnvVal(e.target.value)} />
+                  <input className="grow" placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} aria-label="Key" />
+                  <input className="grow" type="password" placeholder="Nilai" value={envVal} onChange={(e) => setEnvVal(e.target.value)} aria-label="Nilai" />
                   <select value={envScope} onChange={(e) => setEnvScope(e.target.value as 'runtime' | 'build')} aria-label="Scope">
                     <option value="runtime">runtime</option>
                     <option value="build">build</option>
@@ -795,12 +931,12 @@ export default function App() {
                     }
                   }}>Simpan</button>
                 </div>
-                <table>
+                <table className="stack">
                   <thead><tr><th>Key</th><th>Scope</th><th>Nilai</th><th /></tr></thead>
                   <tbody>
                     {envVars.map((ev) => (
                       <tr key={ev.id}>
-                        <td><code>{ev.key}</code></td><td className="muted">{ev.scope}</td><td><code className="faint">{ev.masked_value}</code></td>
+                        <td className="cell-main"><code>{ev.key}</code></td><td className="muted" data-label="Scope">{ev.scope}</td><td data-label="Nilai"><code className="faint">{ev.masked_value}</code></td>
                         <td className="actions">
                           <button className="danger small" onClick={() => confirm(`Hapus ${ev.key} (${ev.scope})?`, async () => {
                             await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(ev.key)}?scope=${ev.scope}`, { method: 'DELETE' });
