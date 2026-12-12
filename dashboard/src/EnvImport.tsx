@@ -147,20 +147,20 @@ export default function EnvImport({ projectId, existing, onSaved }: Props) {
           <p className="muted small">
             Dari <code>{source}</code>. Isi nilainya; baris yang kamu ubah otomatis dicentang. Nilai contoh (mis. USER:PASSWORD) jangan disimpan apa adanya — centang manual kalau nilai contohnya memang mau dipakai.
           </p>
-          <table>
+          <table className="stack env-import">
             <thead><tr><th style={{ width: 32 }} /><th style={{ width: '38%' }}>Key</th><th>Nilai</th></tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.key}>
-                  <td><input type="checkbox" checked={r.selected} onChange={(e) => update(i, { selected: e.target.checked })} aria-label={`Simpan ${r.key}`} /></td>
-                  <td>
+                  <td className="cell-check"><input type="checkbox" checked={r.selected} onChange={(e) => update(i, { selected: e.target.checked })} aria-label={`Simpan ${r.key}`} /></td>
+                  <td className="cell-main">
                     <code>{r.key}</code>
                     {r.exists && <span className="badge" style={{ marginLeft: 8 }}>sudah ada</span>}
                     {r.comment && <div className="faint small">{r.comment}</div>}
                   </td>
                   <td>
                     <input
-                      style={{ width: '100%' }}
+                      className="full"
                       value={r.value}
                       placeholder="kosong"
                       onChange={(e) => update(i, { value: e.target.value, selected: true })}

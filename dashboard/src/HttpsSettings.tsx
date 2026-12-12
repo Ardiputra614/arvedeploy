@@ -76,7 +76,7 @@ export default function HttpsSettings({ settings, onSaved }: Props) {
             placeholder="email@domainkamu.com"
             value={email}
             onChange={(e) => { setEmail(e.target.value); setSaved(false); }}
-            style={{ minWidth: 280 }}
+            className="grow"
             aria-label="Email Let's Encrypt"
           />
           <button className="primary" disabled={busy || !changed || !valid} onClick={() => void save()}>

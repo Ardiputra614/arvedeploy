@@ -60,16 +60,16 @@ export default function GitHubSettings({ app, legacy, onChanged, confirm }: Prop
         {app.installations.length === 0 ? (
           <p>Belum ada akun atau organisasi yang terhubung.</p>
         ) : (
-          <table>
+          <table className="stack">
             <thead><tr><th>Akun</th><th>Tipe</th><th>ID instalasi</th><th /></tr></thead>
             <tbody>
               {app.installations.map((inst) => (
                 <tr key={inst.id}>
-                  <td>{inst.account_login}</td>
-                  <td>{inst.account_type}</td>
-                  <td><code>{inst.id}</code></td>
-                  <td>
-                    <button className="danger" onClick={() => confirm(
+                  <td className="cell-main">{inst.account_login}</td>
+                  <td data-label="Tipe">{inst.account_type}</td>
+                  <td data-label="ID instalasi"><code>{inst.id}</code></td>
+                  <td className="actions">
+                    <button className="danger small" onClick={() => confirm(
                       `Putuskan ${inst.account_login} dari ARVEDEPLOY? Project dari akun ini tidak bisa build sampai dihubungkan lagi.`,
                       () => run(() => apiFetch(`/api/v1/github/app/installations/${inst.id}`, { method: 'DELETE' })),
                     )}>Putuskan</button>

@@ -78,29 +78,29 @@ export default function Toolchains({ confirm }: Props) {
       </p>
       {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
       {!items ? <p className="muted">Memuat…</p> : (
-        <table>
+        <table className="stack">
           <thead>
             <tr><th>Toolchain</th><th>Status</th><th>Versi</th><th>Dipakai untuk</th><th></th></tr>
           </thead>
           <tbody>
             {items.map((t) => (
               <tr key={t.name}>
-                <td><strong>{LABELS[t.name]?.title ?? t.name}</strong></td>
-                <td>
+                <td className="cell-main"><strong>{LABELS[t.name]?.title ?? t.name}</strong></td>
+                <td data-label="Status">
                   <span className={`badge ${t.state === 'ready' ? 'ok' : t.state === 'failed' ? 'err' : 'warn'}`}>
                     {STATE_LABEL[t.state] ?? t.state}
                   </span>
                   {t.state === 'failed' && t.error && <div className="muted small">{t.error}</div>}
                 </td>
-                <td>
+                <td data-label="Versi">
                   {t.version || '-'}
                   {t.source === 'system' && <div className="muted small">dari sistem ({t.path})</div>}
                   {t.versions && t.versions.length > 0 && (
                     <div className="muted small">versi lain untuk proyek: {t.versions.join(', ')}</div>
                   )}
                 </td>
-                <td className="muted small">{LABELS[t.name]?.usedBy}</td>
-                <td>
+                <td className="muted small" data-label="Dipakai untuk">{LABELS[t.name]?.usedBy}</td>
+                <td className="actions">
                   {t.source !== 'system' && (
                     <button className="nav-btn bordered" disabled={t.state === 'installing'} onClick={() => install(t)}>
                       {t.installed ? 'Pasang ulang' : 'Pasang'}

@@ -67,6 +67,51 @@ type Server struct {
 	Terminals  *TerminalRegistry
 	termOnce   sync.Once
 	termLimits *terminalLimits
+	// tlsIssuing holds the "Buat HTTPS" request in progress (domain ID ->
+	// start time). certbot runs one at a time, and the dashboard shows the
+	// loading state from it, also after a page reload.
+	tlsMu      sync.Mutex
+	tlsIssuing map[string]time.Time
+}
+
+// errTLSBusy is returned while another certificate request is running.
+const errTLSBusy = "a certificate request is already running; wait until it finishes"
+
+// startTLSIssue marks domainID as being issued. It returns false while any
+// certificate request is running.
+func (s *Server) startTLSIssue(domainID string) bool {
+	s.tlsMu.Lock()
+	defer s.tlsMu.Unlock()
+	if len(s.tlsIssuing) > 0 {
+		return false
+	}
+	if s.tlsIssuing == nil {
+		s.tlsIssuing = map[string]time.Time{}
+	}
+	s.tlsIssuing[domainID] = time.Now()
+	return true
+}
+
+func (s *Server) finishTLSIssue(domainID string) {
+	s.tlsMu.Lock()
+	defer s.tlsMu.Unlock()
+	delete(s.tlsIssuing, domainID)
+}
+
+// tlsIssuingSince reports when the running request for domainID started.
+func (s *Server) tlsIssuingSince(domainID string) (time.Time, bool) {
+	s.tlsMu.Lock()
+	defer s.tlsMu.Unlock()
+	t, ok := s.tlsIssuing[domainID]
+	return t, ok
+}
+
+// domainView is a domain as the dashboard sees it: the stored row plus
+// whether a "Buat HTTPS" request for it is running right now.
+type domainView struct {
+	models.Domain
+	Issuing           bool  `json:"issuing,omitempty"`
+	IssuingForSeconds int64 `json:"issuing_for_seconds,omitempty"`
 }
 
 // TrafficSwitcher applies the runtime-side traffic change for a release. It is
@@ -1081,7 +1126,16 @@ func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list domains")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"domains": domains})
+	views := make([]domainView, 0, len(domains))
+	for _, d := range domains {
+		v := domainView{Domain: d}
+		if since, ok := s.tlsIssuingSince(d.ID); ok {
+			v.Issuing = true
+			v.IssuingForSeconds = int64(time.Since(since).Seconds())
+		}
+		views = append(views, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"domains": views})
 }
 
 func (s *Server) findDomain(ctx context.Context, projectID, domainID string) (*models.Domain, error) {
@@ -1139,6 +1193,10 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
+// tlsIssueTimeout bounds one "Buat HTTPS" request, including both nginx
+// reloads around certbot.
+const tlsIssueTimeout = 5 * time.Minute
+
 func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	domainID := r.PathValue("domain_id")
@@ -1182,14 +1240,24 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "deploy a release before issuing TLS for this domain")
 		return
 	}
+	if !s.startTLSIssue(dom.ID) {
+		writeError(w, http.StatusConflict, errTLSBusy)
+		return
+	}
+	defer s.finishTLSIssue(dom.ID)
+	// Requesting a certificate takes a while. Keep going when the browser
+	// tab is closed or the proxy gives up waiting, so certbot is never killed
+	// halfway; the dashboard picks up the result from the domain status.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), tlsIssueTimeout)
+	defer cancel()
 	// Make sure the HTTP-01 challenge location is served before certbot runs.
 	if s.Switcher != nil {
-		if err := s.switchActive(r.Context(), proj); err != nil {
+		if err := s.switchActive(ctx, proj); err != nil {
 			writeError(w, http.StatusBadGateway, "failed to prepare nginx for the ACME challenge")
 			return
 		}
 	}
-	expires, err := s.CertIssuer.Issue(r.Context(), dom.Hostname)
+	expires, err := s.CertIssuer.Issue(ctx, dom.Hostname)
 	if errors.Is(err, acme.ErrEmailNotConfigured) {
 		// Nothing was requested from Let's Encrypt, so the domain keeps its
 		// status; the dashboard points the user to Settings > HTTPS.
@@ -1200,7 +1268,7 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 	dom.LastCheckedAt = &now
 	if err != nil {
 		dom.TLSStatus = "failed"
-		_ = s.Store.UpdateDomain(r.Context(), dom)
+		_ = s.Store.UpdateDomain(ctx, dom)
 		s.Logger.Warn("certificate issuance failed", "domain", dom.Hostname, "error", err)
 		writeError(w, http.StatusBadGateway, "certificate issuance failed")
 		return
@@ -1209,7 +1277,7 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 		// nginx would keep serving HTTP only: the switcher cannot see the
 		// certificate, so say why instead of reporting HTTPS as active.
 		dom.TLSStatus = "failed"
-		_ = s.Store.UpdateDomain(r.Context(), dom)
+		_ = s.Store.UpdateDomain(ctx, dom)
 		s.Logger.Warn("certificate issued but unreadable by the service user", "domain", dom.Hostname)
 		writeError(w, http.StatusInternalServerError, "certificate issued, but "+traffic.ErrCertificateUnreadable.Error())
 		return
@@ -1218,21 +1286,21 @@ func (s *Server) handleIssueTLS(w http.ResponseWriter, r *http.Request) {
 	if !expires.IsZero() {
 		dom.ExpiresAt = &expires
 	}
-	if err := s.Store.UpdateDomain(r.Context(), dom); err != nil {
+	if err := s.Store.UpdateDomain(ctx, dom); err != nil {
 		writeError(w, http.StatusInternalServerError, "certificate issued but domain status could not be saved")
 		return
 	}
 	// Re-apply the site so nginx starts serving the new certificate.
 	if s.Switcher != nil {
-		if err := s.switchActive(r.Context(), proj); err != nil {
+		if err := s.switchActive(ctx, proj); err != nil {
 			dom.TLSStatus = "failed"
-			_ = s.Store.UpdateDomain(r.Context(), dom)
+			_ = s.Store.UpdateDomain(ctx, dom)
 			writeError(w, http.StatusBadGateway, "certificate issued but nginx reload failed")
 			return
 		}
 	}
 	audID, _ := crypto.RandomHex(8)
-	_ = s.Store.RecordAudit(r.Context(), &models.AuditLog{
+	_ = s.Store.RecordAudit(ctx, &models.AuditLog{
 		ID: "aud_" + audID, ActorID: actorID, Action: "domain.tls_issue",
 		ResourceType: "domain", ResourceID: dom.ID,
 		MetadataJSON: fmt.Sprintf(`{"hostname":%q}`, dom.Hostname), CreatedAt: now,

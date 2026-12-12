@@ -293,3 +293,114 @@ func TestDeploymentStreamIsLiveAndClosesOnTerminal(t *testing.T) {
 		t.Fatalf("expected terminal done event, got %s", body)
 	}
 }
+
+// ctxCheckingIssuer reports whether the request context was already cancelled
+// when certbot would have run.
+type ctxCheckingIssuer struct {
+	expires   time.Time
+	cancelled bool
+}
+
+func (f *ctxCheckingIssuer) Issue(ctx context.Context, _ string) (time.Time, error) {
+	f.cancelled = ctx.Err() != nil
+	if _, ok := ctx.Deadline(); !ok {
+		return time.Time{}, errors.New("issuance has no deadline")
+	}
+	return f.expires, nil
+}
+
+func TestIssueTLSKeepsRunningWhenBrowserLeaves(t *testing.T) {
+	st := store.NewMemoryStore()
+	seedProjectAndDomain(t, st, "pending")
+	ctx := context.Background()
+	if err := st.CreateRelease(ctx, &models.Release{ID: "r1", ProjectID: "p1", IsActive: true, Port: 30001, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, st)
+	srv.Switcher = &fakeSwitcher{}
+	srv.Cfg.SSLMode = "auto"
+	issuer := &ctxCheckingIssuer{expires: time.Now().UTC().Add(90 * 24 * time.Hour)}
+	srv.CertIssuer = issuer
+	cookie, csrf := attachSession(t, srv, "u1")
+
+	// The tab was closed (or the proxy timed out) before certbot started.
+	reqCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/domains/d1/tls", nil).WithContext(reqCtx)
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if issuer.cancelled {
+		t.Fatal("certbot would have been killed because the browser went away")
+	}
+	domains, _ := st.ListDomains(ctx, "p1")
+	if len(domains) != 1 || domains[0].TLSStatus != "active" || domains[0].LastCheckedAt == nil {
+		t.Fatalf("expected an active, checked domain, got %+v", domains)
+	}
+}
+
+// blockingIssuer holds certbot "running" until release is closed.
+type blockingIssuer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (f *blockingIssuer) Issue(_ context.Context, _ string) (time.Time, error) {
+	close(f.started)
+	<-f.release
+	return time.Now().Add(90 * 24 * time.Hour), nil
+}
+
+func TestIssueTLSReportsProgressAndRejectsSecondRequest(t *testing.T) {
+	st := store.NewMemoryStore()
+	seedProjectAndDomain(t, st, "pending")
+	ctx := context.Background()
+	if err := st.CreateRelease(ctx, &models.Release{ID: "r1", ProjectID: "p1", IsActive: true, Port: 30001, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, st)
+	srv.Switcher = &fakeSwitcher{}
+	srv.Cfg.SSLMode = "auto"
+	issuer := &blockingIssuer{started: make(chan struct{}), release: make(chan struct{})}
+	srv.CertIssuer = issuer
+	cookie, csrf := attachSession(t, srv, "u1")
+
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/domains/d1/tls", nil)
+		req.AddCookie(cookie)
+		req.Header.Set("X-CSRF-Token", csrf)
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		return rec
+	}
+	list := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/domains", nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+
+	first := make(chan *httptest.ResponseRecorder)
+	go func() { first <- post() }()
+	<-issuer.started
+
+	if body := list(); !strings.Contains(body, `"issuing":true`) {
+		t.Fatalf("expected the domain to be reported as issuing, got %s", body)
+	}
+	if rec := post(); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for a second request, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	close(issuer.release)
+	if rec := <-first; rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if body := list(); strings.Contains(body, `"issuing"`) {
+		t.Fatalf("expected issuing to clear after the request, got %s", body)
+	}
+}
