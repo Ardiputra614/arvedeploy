@@ -233,7 +233,9 @@ a.muted:hover { color: var(--text); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* Release rail: the project's recent deploys on one line, newest on the right. */
-.rail { display: flex; align-items: center; padding: 18px 4px 8px; overflow-x: auto; max-width: 100%; }
+/* inline-size containment: however many releases there are, the rail never
+   widens the card or the page; extra steps scroll sideways inside it. */
+.rail { display: flex; align-items: center; padding: 18px 4px 8px; overflow-x: auto; max-width: 100%; contain: inline-size; overscroll-behavior-x: contain; }
 .rail-step { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 76px; position: relative; flex: 1 0 76px; background: none; border: 0; cursor: pointer; padding: 0; font: inherit; color: inherit; }
 .rail-step::before { content: ""; position: absolute; top: 7px; left: -50%; width: 100%; height: 2px; background: var(--line-strong); }
 .rail-step:first-child::before { display: none; }
@@ -437,6 +439,9 @@ button.is-loading:disabled { opacity: 1; cursor: progress; color: var(--warn); b
   .deploy-step:not(.now):not(.fail) .deploy-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .deploy-step .deploy-label { white-space: nowrap; font-size: 11px; }
   .deploy-steps { overflow-x: visible; padding: 0 18px; }
-  .rail-step { flex-basis: 64px; min-width: 64px; }
+  /* Releases sit side by side at a fixed width and scroll sideways; the
+     newest is shown first (the rail opens scrolled to the end). */
+  .rail { scroll-snap-type: x proximity; padding-bottom: 12px; scrollbar-width: thin; }
+  .rail-step { flex: 0 0 72px; min-width: 72px; scroll-snap-align: end; }
   .terminal-box { margin: 10px 12px 12px; height: 60vh; }
 }
