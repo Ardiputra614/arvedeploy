@@ -12,6 +12,10 @@ server {
     index index.html;
 
     location / {
+        # Browsers must ask again before reusing a cached page, so a phone
+        # shows the new dashboard right after an update (unchanged files
+        # still come back as a quick 304).
+        add_header Cache-Control "no-cache" always;
         try_files $uri $uri/ /index.html;
     }
 
