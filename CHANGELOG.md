@@ -13,6 +13,14 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
 
 ### Added (2026-12)
+- **Log aplikasi per project.** Tab baru *Log aplikasi* (project Go, Node,
+  PHP, dan preset lain yang menjalankan proses) menampilkan output
+  stdout/stderr rilis yang sedang berjalan, bisa dicari, disaring ke baris
+  error saja, dan diperbarui otomatis tiap 5 detik. Rilis lama bisa dipilih
+  untuk melihat kenapa deploy gagal. Hanya owner dan admin (izin
+  `env:manage`) yang bisa membukanya, dan nilai Environment project yang
+  muncul di log disamarkan sebelum dikirim ke browser. Tab *Log* lama kini
+  bernama *Log deploy*.
 - **Progres deploy langsung di dashboard.** Deploy yang sedang berjalan atau
   antre tampil di daftar project (tahap saat ini dan bilah kecil) dan di
   halaman project (urutan tahap Antre → Persiapan → Clone → Build → Siapkan

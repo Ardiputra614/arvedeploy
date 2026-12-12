@@ -21,6 +21,7 @@ import {
   lostWhileWaiting,
 } from './api';
 import FileManager from './FileManager';
+import AppLogs from './AppLogs';
 import BuildSettings from './BuildSettings';
 import EnvImport from './EnvImport';
 import LoginPage from './LoginPage';
@@ -35,12 +36,13 @@ import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, shortSHA, st
 const ProjectTerminal = lazy(() => import('./Terminal'));
 
 type Page = 'projects' | 'project' | 'monitoring' | 'toolchains' | 'settings';
-type Tab = 'overview' | 'deployments' | 'logs' | 'domains' | 'environment' | 'files' | 'terminal';
+type Tab = 'overview' | 'deployments' | 'logs' | 'applogs' | 'domains' | 'environment' | 'files' | 'terminal';
 
 const TABS: { id: Tab; label: string; native?: boolean; owner?: boolean }[] = [
   { id: 'overview', label: 'Ringkasan' },
   { id: 'deployments', label: 'Deployment' },
-  { id: 'logs', label: 'Log' },
+  { id: 'logs', label: 'Log deploy' },
+  { id: 'applogs', label: 'Log aplikasi', native: true },
   { id: 'domains', label: 'Domain' },
   { id: 'environment', label: 'Environment' },
   { id: 'files', label: 'File', native: true },
@@ -960,6 +962,7 @@ export default function App() {
               </div>
             )}
 
+            {tab === 'applogs' && isNative && <AppLogs key={selectedProjectId} projectId={selectedProjectId} />}
             {tab === 'files' && isNative && <FileManager projectId={selectedProjectId} confirm={confirm} />}
             {tab === 'terminal' && isNative && isServerOwner && (
               <Suspense fallback={<div className="card muted">Memuat terminal…</div>}>
