@@ -258,6 +258,12 @@ a.muted:hover { color: var(--text); }
 }
 .log-warn { color: #f0bd62; }
 .log-error { color: #f28b78; }
+.applog-sub { margin: 4px 0 0; font-size: 13px; }
+.applog-tools { margin-bottom: 10px; }
+.applog-tools input[type="search"] { flex: 1 1 220px; min-width: 0; }
+.applog-check { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+.applog-box { min-height: 240px; max-height: 65vh; overscroll-behavior: contain; }
+.applog-foot { margin: 8px 0 0; font-size: 12.5px; }
 
 /* ---------- metrics ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px; }
@@ -412,6 +418,8 @@ button.is-loading:disabled { opacity: 1; cursor: progress; color: var(--warn); b
   .row > input:not([type="checkbox"]), .row > select, .grow { flex: 1 1 100%; max-width: none; width: 100%; }
   .row.spread > .row { width: 100%; }
   .modal { padding: 18px; }
+  .applog-tools > button { margin-left: auto; }
+  .applog-box { font-size: 11.5px; line-height: 1.5; padding: 10px 12px; max-height: 70vh; margin: 0 -14px; border-radius: 0; }
   .modal .row > button { flex: 1 1 auto; }
 
   table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100% !important; }
