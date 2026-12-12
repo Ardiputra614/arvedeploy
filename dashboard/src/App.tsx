@@ -163,6 +163,9 @@ export default function App() {
   const [envVal, setEnvVal] = useState('');
   const [envScope, setEnvScope] = useState<'runtime' | 'build'>('runtime');
 
+  // The release rail scrolls sideways on narrow screens; start it at the
+  // newest (right-most) release.
+  const railRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef(selectedProjectId);
   selectedRef.current = selectedProjectId;
 
@@ -388,6 +391,12 @@ export default function App() {
     const t = window.setInterval(() => void loadDashboardData(), 4000);
     return () => window.clearInterval(t);
   }, [user, watchingServer, loadDashboardData]);
+
+  const railKey = `${page}:${tab}:${selectedProjectId}:${deployments[0]?.id || ''}`;
+  useEffect(() => {
+    const el = railRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [railKey]);
 
   // Tick once a second while a certificate is being requested, for the
   // elapsed time on the button.
@@ -712,7 +721,7 @@ export default function App() {
                   {deployments.length === 0 ? (
                     <p className="muted">Belum ada deployment. Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</p>
                   ) : (
-                    <div className="rail">
+                    <div className="rail" ref={railRef}>
                       {deployments.slice(0, 8).reverse().map((d) => {
                         const live = d.release_id && d.release_id === liveRelease;
                         return (
