@@ -313,6 +313,28 @@ export default function App() {
     const t = window.setInterval(() => void loadDashboardData(), 30000);
     return () => window.clearInterval(t);
   }, [user, loadDashboardData]);
+  // Monitoring page: refresh server stats every 5 seconds while it is open and the tab is visible.
+  useEffect(() => {
+    if (!user || page !== 'monitoring') return;
+    let alive = true;
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await apiFetch<ServerMonitoring>('/api/v1/monitoring/server');
+        if (alive) setServerStats(res);
+      } catch {
+        // Logged out or the API is restarting; the next tick tries again.
+      }
+    };
+    void load();
+    const t = window.setInterval(() => void load(), 5000);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', load);
+    };
+  }, [user, page]);
 
   const streamId = logDeploymentId || deployments[0]?.id || '';
   useEffect(() => {
@@ -974,7 +996,7 @@ export default function App() {
 
         {page === 'monitoring' && (
           <>
-            <div className="page-head"><div><h1>Monitoring</h1><p>Sumber daya server saat ini.</p></div></div>
+            <div className="page-head"><div><h1>Monitoring</h1><p>Sumber daya server saat ini, diperbarui tiap 5 detik.</p></div></div>
             {serverStats ? (
               <div className="grid">
                 <div className="card stat">
