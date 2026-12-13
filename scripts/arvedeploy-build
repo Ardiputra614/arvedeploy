@@ -173,6 +173,46 @@ prepare_workspace() {
   fi
 }
 
+# Dependency and compiler caches (Go modules and build cache, npm, pnpm,
+# corepack, Composer) survive between deploys of one project in
+# <builds>/<project>/.build-cache. Inside the build sandbox that directory is
+# bind-mounted at <workspace>/.cache, so the environment the build sees is
+# unchanged. Each project has its own directory and the sandbox hides every
+# other one, so projects never share or see each other's cache.
+BUILD_CACHE_MAX_MB="${ARVEDEPLOY_BUILD_CACHE_MAX_MB:-4096}"
+BUILD_CACHE=""
+setup_build_cache() {
+  BUILD_CACHE=""
+  [ "${ARVEDEPLOY_BUILD_CACHE:-1}" = "1" ] || return 0
+  project_dir="$(dirname "${WORKSPACE}")"
+  [ "$(dirname "${project_dir}")" = "${BUILDS_ROOT}" ] || return 0
+  cache="${project_dir}/.build-cache"
+  if [ -L "${cache}" ] || { [ -e "${cache}" ] && [ ! -d "${cache}" ]; }; then
+    rm -f -- "${cache}"
+  fi
+  mkdir -p "${cache}"
+  case "${BUILD_CACHE_MAX_MB}" in ''|*[!0-9]*) BUILD_CACHE_MAX_MB=4096 ;; esac
+  size_mb="$(du -sm "${cache}" 2>/dev/null | cut -f1)"
+  case "${size_mb}" in ''|*[!0-9]*) size_mb=0 ;; esac
+  if [ "${size_mb}" -gt "${BUILD_CACHE_MAX_MB}" ]; then
+    echo "arvedeploy: build cache is ${size_mb} MB (limit ${BUILD_CACHE_MAX_MB} MB), starting with an empty cache" >&2
+    rm -rf -- "${cache}"
+    mkdir -p "${cache}"
+  fi
+  mkdir -p "${cache}/go-build" "${cache}/gopath" "${cache}/npm" \
+    "${cache}/composer" "${cache}/xdg-cache" "${cache}/xdg-data"
+  # Every build runs as a new DynamicUser, so what an earlier build wrote is
+  # owned by another UID. Give the shared group read and write access again
+  # (only to entries that lack it, so a warm cache is cheap to check).
+  if [ "$(id -u)" -eq 0 ] && getent group "${APP_GROUP}" >/dev/null 2>&1; then
+    find "${cache}" ! -group "${APP_GROUP}" -exec chgrp -h "${APP_GROUP}" {} +
+    find "${cache}" -type d ! -perm -2770 -exec chmod 2770 {} +
+    find "${cache}" -type f ! -perm -0660 -exec chmod ug+rw {} +
+    chmod 2770 "${cache}"
+  fi
+  BUILD_CACHE="${cache}"
+}
+
 git_env() {
   # Build a clean git environment. The token, when present, is supplied through
   # git's configuration environment rather than the command line so it does not
@@ -225,6 +265,8 @@ run_sandbox() {
         CGO_ENABLED=0 \
         npm_config_cache="${WORKSPACE}/.cache/npm" \
         npm_config_update_notifier=false \
+        XDG_CACHE_HOME="${WORKSPACE}/.cache/xdg-cache" \
+        XDG_DATA_HOME="${WORKSPACE}/.cache/xdg-data" \
         COMPOSER_HOME="${WORKSPACE}/.cache/composer" \
         COMPOSER_NO_INTERACTION=1 \
         "$@"
@@ -247,6 +289,9 @@ run_sandbox() {
     seen="${seen}${dir} "
     set -- --property=TemporaryFileSystem="${dir}:ro" "$@"
   done
+  if [ -n "${BUILD_CACHE}" ]; then
+    set -- --property=BindPaths="${BUILD_CACHE}:${WORKSPACE}/.cache" "$@"
+  fi
   "${SYSTEMD_RUN}" \
     --unit="${unit}" \
     --wait --collect --pipe --quiet \
@@ -295,6 +340,8 @@ run_sandbox() {
     --setenv=CGO_ENABLED=0 \
     --setenv=npm_config_cache="${WORKSPACE}/.cache/npm" \
     --setenv=npm_config_update_notifier=false \
+    --setenv=XDG_CACHE_HOME="${WORKSPACE}/.cache/xdg-cache" \
+    --setenv=XDG_DATA_HOME="${WORKSPACE}/.cache/xdg-data" \
     --setenv=COMPOSER_HOME="${WORKSPACE}/.cache/composer" \
     --setenv=COMPOSER_NO_INTERACTION=1 \
     "$@" &
@@ -509,7 +556,8 @@ case "${command}" in
     prepare_workspace
     mkdir -p "${WORKSPACE}/.tmp" "${WORKSPACE}/.cache/go-build" \
       "${WORKSPACE}/.cache/gopath" "${WORKSPACE}/.cache/npm" \
-      "${WORKSPACE}/.cache/composer" "${WORKSPACE}/out"
+      "${WORKSPACE}/.cache/composer" "${WORKSPACE}/.cache/xdg-cache" \
+      "${WORKSPACE}/.cache/xdg-data" "${WORKSPACE}/out"
     # These directories are created by root. The build runs as a DynamicUser
     # whose UID is not known in advance, so access goes through the group.
     if [ "$(id -u)" -eq 0 ] && getent group "${APP_GROUP}" >/dev/null 2>&1; then
@@ -519,6 +567,7 @@ case "${command}" in
     # Every directory in these trees (including .cache/go-build and
     # .cache/gopath created above) must be group-writable for the build user.
     find "${WORKSPACE}/.tmp" "${WORKSPACE}/.cache" "${WORKSPACE}/out" -type d -exec chmod 2770 {} +
+    setup_build_cache
 
     # Install a missing toolchain on demand (pinned, checksum verified). Only
     # root can; tests provide fake tools on PATH instead.
