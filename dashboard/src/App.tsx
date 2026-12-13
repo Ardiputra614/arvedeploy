@@ -164,6 +164,10 @@ export default function App() {
   const [envKey, setEnvKey] = useState('');
   const [envVal, setEnvVal] = useState('');
   const [envScope, setEnvScope] = useState<'runtime' | 'build'>('runtime');
+  // Key being changed with the Ubah button; its value is never shown, only replaced.
+  const [envEditing, setEnvEditing] = useState<string | null>(null);
+  const envValRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { setEnvEditing(null); setEnvKey(''); setEnvVal(''); }, [selectedProjectId]);
 
   // The release rail scrolls sideways on narrow screens; start it at the
   // newest (right-most) release.
@@ -943,10 +947,15 @@ export default function App() {
               <div className="card">
                 <h3>Environment variables</h3>
                 <p className="muted small">Disimpan terenkripsi dan selalu disamarkan. Berlaku setelah deploy berikutnya{isNative ? ' atau Restart' : ''}.</p>
+                {envEditing && (
+                  <p className="small" style={{ marginBottom: 8 }}>
+                    Mengubah <code>{envEditing}</code>. Ketik nilai baru, lalu Simpan. Nilai lama akan diganti.
+                  </p>
+                )}
                 <div className="row" style={{ marginBottom: 12 }}>
-                  <input className="grow" placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} aria-label="Key" />
-                  <input className="grow" type="password" placeholder="Nilai" value={envVal} onChange={(e) => setEnvVal(e.target.value)} aria-label="Nilai" />
-                  <select value={envScope} onChange={(e) => setEnvScope(e.target.value as 'runtime' | 'build')} aria-label="Scope">
+                  <input className="grow" placeholder="KEY_NAME" value={envKey} onChange={(e) => setEnvKey(e.target.value)} aria-label="Key" readOnly={!!envEditing} />
+                  <input ref={envValRef} className="grow" type="password" placeholder={envEditing ? 'Nilai baru' : 'Nilai'} value={envVal} onChange={(e) => setEnvVal(e.target.value)} aria-label="Nilai" />
+                  <select value={envScope} onChange={(e) => setEnvScope(e.target.value as 'runtime' | 'build')} aria-label="Scope" disabled={!!envEditing}>
                     <option value="runtime">runtime</option>
                     <option value="build">build</option>
                   </select>
@@ -957,12 +966,15 @@ export default function App() {
                         method: 'PUT',
                         body: JSON.stringify({ value: envVal, scope: envScope }),
                       });
-                      setEnvKey(''); setEnvVal('');
+                      setEnvKey(''); setEnvVal(''); setEnvEditing(null);
                       await loadDashboardData(selectedProjectId);
                     } catch (e) {
                       setError((e as Error).message);
                     }
                   }}>Simpan</button>
+                  {envEditing && (
+                    <button onClick={() => { setEnvEditing(null); setEnvKey(''); setEnvVal(''); }}>Batal</button>
+                  )}
                 </div>
                 <table className="stack">
                   <thead><tr><th>Key</th><th>Scope</th><th>Nilai</th><th /></tr></thead>
@@ -971,6 +983,14 @@ export default function App() {
                       <tr key={ev.id}>
                         <td className="cell-main"><code>{ev.key}</code></td><td className="muted" data-label="Scope">{ev.scope}</td><td data-label="Nilai"><code className="faint">{ev.masked_value}</code></td>
                         <td className="actions">
+                          <button className="small" onClick={() => {
+                            setEnvEditing(ev.key);
+                            setEnvKey(ev.key);
+                            setEnvScope(ev.scope);
+                            setEnvVal('');
+                            envValRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                            envValRef.current?.focus();
+                          }}>Ubah</button>
                           <button className="danger small" onClick={() => confirm(`Hapus ${ev.key} (${ev.scope})?`, async () => {
                             await apiFetch(`/api/v1/projects/${selectedProjectId}/env/${encodeURIComponent(ev.key)}?scope=${ev.scope}`, { method: 'DELETE' });
                             await loadDashboardData(selectedProjectId);
