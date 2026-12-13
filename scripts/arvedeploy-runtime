@@ -341,7 +341,9 @@ case "${command}" in
     APP_GROUP="arvedeploy-app-${APP_KEY}"
     STATE_ROOT="${ARVEDEPLOY_STATE_ROOT:-/var/lib/arvedeploy/apps}"
     CACHE_ROOT="${ARVEDEPLOY_CACHE_ROOT:-/var/cache/arvedeploy/apps}"
-    rm -rf -- "${STATE_ROOT:?}/${APP_KEY}" "${CACHE_ROOT:?}/${APP_KEY}"
+    BUILDS_ROOT="${ARVEDEPLOY_BUILDS_ROOT:-/var/lib/arvedeploy/builds}"
+    rm -rf -- "${STATE_ROOT:?}/${APP_KEY}" "${CACHE_ROOT:?}/${APP_KEY}" \
+      "${BUILDS_ROOT:?}/$1/.build-cache"
     if [ "$(id -u)" -eq 0 ] && getent group "${APP_GROUP}" >/dev/null 2>&1; then
       # /etc is read-only in the services' namespace (see groupadd above).
       if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
