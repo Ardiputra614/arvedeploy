@@ -47,10 +47,12 @@ func (h HostMetricsProvider) Snapshot(path string) (SystemMetrics, error) {
 	if avail, ok := memAvailable("/proc/meminfo"); ok {
 		freeMem = avail
 	}
+	cpu, _ := hostCPU.percent()
 	return SystemMetrics{
 		FreeDiskBytes: freeDisk,
 		FreeMemBytes:  freeMem,
 		TotalMemBytes: totalMem,
+		CPUPercent:    cpu,
 	}, nil
 }
 
