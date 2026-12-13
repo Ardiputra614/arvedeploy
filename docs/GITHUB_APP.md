@@ -170,6 +170,7 @@ Tetap disarankan aplikasi listen di `127.0.0.1:$PORT`.
 Batasan yang perlu diketahui:
 
 - `next build` butuh RAM besar. Batas memori build default 1 GB (`ARVEDEPLOY_BUILD_MEMORY_MAX`); di server 2 GB, aktifkan swap bila build Next.js gagal karena kehabisan memori.
+- Cache build (modul dan hasil compile Go, npm, pnpm, Composer) disimpan per project di `/var/lib/arvedeploy/builds/<project>/.build-cache` dan dipakai lagi di deploy berikutnya. Bila lebih dari 4 GB (`ARVEDEPLOY_BUILD_CACHE_MAX_MB`), cache dikosongkan di awal build. `ARVEDEPLOY_BUILD_CACHE=0` mematikannya. Cache ikut terhapus saat project dihapus beserta datanya.
 - Folder release Next.js read-only: cache ISR/`revalidate` dan optimasi gambar tidak disimpan ke disk antar restart.
 
 - Aplikasi harus aman dijalankan dua instance sekaligus selama beberapa detik (misalnya tidak memegang file lock eksklusif).
