@@ -13,6 +13,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
 
 ### Added (2026-12)
+- **Mode maintenance per project.** Tombol *Maintenance* di halaman project
+  menampilkan halaman pemeliharaan (503) di semua domain project tanpa
+  menghentikan aplikasi atau deploy ulang. Callback pembayaran/webhook
+  (path `webhook(s)`, `callback`, `notify`) tetap diteruskan ke aplikasi.
+  Butuh `sudo arvedeploy update` (migrasi 012).
 - **Log aplikasi per project.** Tab baru *Log aplikasi* (project Go, Node,
   PHP, dan preset lain yang menjalankan proses) menampilkan output
   stdout/stderr rilis yang sedang berjalan, bisa dicari, disaring ke baris

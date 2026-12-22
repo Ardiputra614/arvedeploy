@@ -28,9 +28,33 @@ type SiteConfig struct {
 	EnableTLS   bool
 	SSLCertPath string
 	SSLKeyPath  string
+	// Maintenance answers every request with a 503 page, except payment and
+	// webhook callbacks of native apps (see callbackPathPattern).
+	Maintenance bool
 }
 
-const siteTemplateText = `# Managed by ARVEDEPLOY. Do not edit by hand.
+// callbackPathPattern matches URIs with a path segment webhook, webhooks,
+// callback or notify (/api/tripay/notify, /api/v1/webhooks/midtrans). They
+// still reach the app during maintenance so no payment result is lost.
+const callbackPathPattern = `(?:/)(?:webhooks?|callback|notify)(?:/|$)`
+
+// maintenancePage is a single-quoted nginx string: it must not contain ' or $
+// or a backslash, and must stay below nginx's 4096-byte parameter limit.
+const maintenancePage = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sedang dalam pemeliharaan</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f5f7f8;color:#1c2b33;text-align:center;padding:24px;box-sizing:border-box}h1{font-size:1.5rem;margin:0 0 12px}p{margin:0;line-height:1.6;color:#52666f}@media (prefers-color-scheme:dark){body{background:#11181c;color:#e8eef0}p{color:#9fb0b7}}</style></head><body><main><h1>Sedang dalam pemeliharaan</h1><p>Kami sedang memperbarui layanan ini.<br>Silakan coba lagi beberapa saat lagi.</p></main></body></html>`
+
+const siteTemplateText = `{{define "proxy"}}
+        proxy_pass {{.UpstreamURL}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # WebSocket/SSE upgrades for native applications.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;{{end -}}
+# Managed by ARVEDEPLOY. Do not edit by hand.
 server {
     listen 80;
     server_name {{.Hostname}};
@@ -57,7 +81,28 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options SAMEORIGIN always;
 
-{{- if .IsStatic}}
+{{- if .Maintenance}}
+{{- if not .IsStatic}}
+    client_max_body_size 64m;
+    # Payment and webhook callbacks still reach the app.
+    location ~* "{{callbackPattern}}" {
+{{- template "proxy" .}}
+    }
+{{- end}}
+    location / {
+        types { }
+        default_type text/html;
+        charset utf-8;
+        add_header Retry-After 3600 always;
+        add_header Cache-Control no-store always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options SAMEORIGIN always;
+{{- if .EnableTLS}}
+        add_header Strict-Transport-Security "max-age=31536000" always;
+{{- end}}
+        return 503 '{{maintenancePage}}';
+    }
+{{- else if .IsStatic}}
     root {{.StaticRoot}};
     index index.html;
     location / {
@@ -67,23 +112,16 @@ server {
     # Nginx defaults to 1 MB; uploads in Laravel/WordPress apps need more.
     client_max_body_size 64m;
     location / {
-        proxy_pass {{.UpstreamURL}};
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # WebSocket/SSE upgrades for native applications.
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
+{{- template "proxy" .}}
     }
 {{- end}}
 }
 `
 
-var siteTmpl = template.Must(template.New("nginx_site").Parse(siteTemplateText))
+var siteTmpl = template.Must(template.New("nginx_site").Funcs(template.FuncMap{
+	"callbackPattern": func() string { return callbackPathPattern },
+	"maintenancePage": func() string { return maintenancePage },
+}).Parse(siteTemplateText))
 
 func ValidateHostname(hostname string) error {
 	if len(hostname) > 253 || strings.ContainsAny(hostname, " \t\r\n;{}#$\"'\\/") {
