@@ -165,7 +165,10 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Progres deploy (tahap, pemicu, commit) muncul langsung di daftar project dan halaman project tanpa refresh, dan log build bisa dipantau secara real-time.
 5. **Rollback** ke release sebelumnya kapan saja dari dashboard.
 6. **Restart / Stop / Jalankan** aplikasi dari halaman project (Next.js, Go, Laravel, WordPress). Restart memuat ulang Environment; aplikasi berhenti beberapa detik. Deploy ulang tetap tanpa downtime.
-7. Tab **File**: kelola data permanen aplikasi (upload WordPress, `storage/` Laravel, SQLite) — lihat, unggah, edit teks, unduh, ganti nama, hapus (maks. 50 MB per file). Kode aplikasi tetap lewat Git.
+7. **Maintenance** dari halaman project: pengunjung semua domain project itu melihat halaman pemeliharaan (HTTP 503 dengan `Retry-After`), sementara aplikasi tetap jalan dan deploy tetap bisa dilakukan. **Matikan maintenance** mengembalikan situs tanpa deploy ulang. Project lain tidak terpengaruh.
+   - **Callback pembayaran/webhook tetap diteruskan** ke aplikasi: URL yang punya bagian path `webhook`, `webhooks`, `callback`, atau `notify` (mis. `/api/tripay/notify`, `/api/v1/webhooks/midtrans`). URL lain (termasuk callback berbentuk query seperti `?wc-api=` di WooCommerce) ikut mendapat halaman pemeliharaan.
+   - Callback hanya terproses bila aplikasi jalan; bila di-**Stop**, gateway menerima error dan mengulang sesuai aturannya sendiri.
+8. Tab **File**: kelola data permanen aplikasi (upload WordPress, `storage/` Laravel, SQLite) — lihat, unggah, edit teks, unduh, ganti nama, hapus (maks. 50 MB per file). Kode aplikasi tetap lewat Git.
 
 Ringkas per jenis:
 

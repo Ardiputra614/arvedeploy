@@ -113,8 +113,20 @@ func (s *Switcher) ApplySites(ctx context.Context, project *models.Project, rele
 	if len(domains) == 0 && project.Preset != models.PresetReactStatic {
 		return fmt.Errorf("native release for %s requires at least one configured domain", project.ID)
 	}
+	// Read the flag now: a deploy holds a copy of the project loaded before
+	// the build, and maintenance may have been switched since.
+	maintenance := project.Maintenance
+	if len(domains) > 0 {
+		current, err := s.Store.GetProject(ctx, project.ID)
+		switch {
+		case err == nil:
+			maintenance = current.Maintenance
+		case !errors.Is(err, store.ErrNotFound):
+			return fmt.Errorf("read maintenance mode: %w", err)
+		}
+	}
 	for _, domain := range domains {
-		cfg := nginx.SiteConfig{Hostname: domain.Hostname}
+		cfg := nginx.SiteConfig{Hostname: domain.Hostname, Maintenance: maintenance}
 		if project.Preset == models.PresetReactStatic {
 			cfg.IsStatic = true
 			cfg.StaticRoot = filepath.Join(s.Runtime.ReleasesDir, project.ID, "current")

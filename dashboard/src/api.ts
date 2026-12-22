@@ -78,6 +78,8 @@ export interface Project {
   go_version?: string;
   node_version?: string;
   php_version?: string;
+  /** Visitors get a 503 maintenance page; callbacks still reach the app. */
+  maintenance?: boolean;
   created_at?: string;
 }
 

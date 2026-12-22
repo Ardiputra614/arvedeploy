@@ -386,6 +386,19 @@ export default function App() {
     });
   }
 
+  async function setMaintenance(projectId: string, enabled: boolean) {
+    setControlBusy('maintenance');
+    try {
+      await apiFetch(`/api/v1/projects/${projectId}/maintenance`, { method: 'POST', body: JSON.stringify({ enabled }) });
+      setNotice(enabled ? 'Mode maintenance aktif.' : 'Mode maintenance dimatikan. Situs tampil normal lagi.');
+      await loadDashboardData(projectId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setControlBusy('');
+    }
+  }
+
   async function control(projectId: string, action: 'restart' | 'stop' | 'start') {
     setControlBusy(action);
     try {
@@ -634,6 +647,7 @@ export default function App() {
                           </td>
                           <td>
                             {isRunning(latest) && latest ? <DeployPill deployment={latest} /> : <span className={`badge ${dotClass(st)}`}>{statusText(st)}</span>}
+                            {p.maintenance && <span className="badge warn">Maintenance</span>}
                           </td>
                           <td className="hide-sm">
                             {url ? (
@@ -690,9 +704,20 @@ export default function App() {
               <h1>
                 {selectedProject.name}
                 <span className={`badge ${dotClass(projectStatus(selectedProject))}`}>{statusText(projectStatus(selectedProject))}</span>
+                {selectedProject.maintenance && <span className="badge warn">Maintenance</span>}
               </h1>
               <div className="row">
                 {selectedURL && <a className="nav-btn bordered" href={selectedURL} target="_blank" rel="noreferrer">Buka situs</a>}
+                {selectedProject.maintenance ? (
+                  <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => void setMaintenance(selectedProject.id, false)}>
+                    {controlBusy === 'maintenance' ? 'Memproses…' : 'Matikan maintenance'}
+                  </button>
+                ) : (
+                  <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => confirm(
+                    'Aktifkan mode maintenance? Pengunjung melihat halaman pemeliharaan sampai dimatikan. Callback pembayaran/webhook tetap diteruskan ke aplikasi.',
+                    () => setMaintenance(selectedProject.id, true),
+                  )}>{controlBusy === 'maintenance' ? 'Memproses…' : 'Maintenance'}</button>
+                )}
                 {isNative && selectedProject.status !== 'paused' && (
                   <>
                     <button className="nav-btn bordered" disabled={!!controlBusy} onClick={() => confirm(
