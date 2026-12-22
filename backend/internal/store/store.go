@@ -43,6 +43,8 @@ type Store interface {
 	ListProjectsByRepoBranch(ctx context.Context, repoFullName, branch string) ([]models.Project, error)
 	CreateProject(ctx context.Context, p *models.Project) error
 	UpdateProject(ctx context.Context, p *models.Project) error
+	// SetProjectMaintenance turns the maintenance page on or off.
+	SetProjectMaintenance(ctx context.Context, id string, on bool) error
 
 	// GitHub connection (token encrypted with the control-plane master key)
 	SaveGitHubConnection(ctx context.Context, c *models.GitHubConnection) error

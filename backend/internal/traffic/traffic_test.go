@@ -177,3 +177,35 @@ func TestRemoveDomainOnlyRemovesMatchingSite(t *testing.T) {
 		t.Fatalf("expected only the www site to remain, got %+v", files)
 	}
 }
+
+// A deploy switches traffic with the project it loaded before the build; the
+// maintenance page switched on meanwhile must stay, and only for that project.
+func TestSwitchUsesCurrentMaintenanceMode(t *testing.T) {
+	ctx := context.Background()
+	sw, st, proj, _ := newTestSwitcher(t, models.PresetGoBinary, "app.example.com")
+	if err := st.SetProjectMaintenance(ctx, proj.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	stale := *proj
+	stale.Maintenance = false
+	if err := st.UpdateProject(ctx, &stale); err != nil {
+		t.Fatal(err)
+	}
+	release := &models.Release{ID: "r1", ProjectID: proj.ID, Port: 41000}
+	for _, on := range []bool{true, false} {
+		if err := st.SetProjectMaintenance(ctx, proj.ID, on); err != nil {
+			t.Fatal(err)
+		}
+		stale.Maintenance = !on
+		if err := sw.Switch(ctx, &stale, release); err != nil {
+			t.Fatal(err)
+		}
+		conf, err := os.ReadFile(filepath.Join(sw.Nginx.SitesDir, "p1-app.example.com.conf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(conf), "return 503"); got != on {
+			t.Fatalf("maintenance page = %v, want %v:\n%s", got, on, conf)
+		}
+	}
+}

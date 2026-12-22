@@ -131,9 +131,13 @@ type Project struct {
 	PHPVersion  string `json:"php_version"`
 	// GitHubInstallationID is the GitHub App installation that grants access to
 	// RepoFullName. Zero means the legacy manually-connected token is used.
-	GitHubInstallationID int64     `json:"github_installation_id,omitempty"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	GitHubInstallationID int64 `json:"github_installation_id,omitempty"`
+	// Maintenance makes nginx answer the project's domains with a 503
+	// maintenance page. Only SetProjectMaintenance changes it, so an
+	// UpdateProject with a stale copy cannot switch it off.
+	Maintenance bool      `json:"maintenance"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // GitHubConnection stores an encrypted GitHub token used to clone private

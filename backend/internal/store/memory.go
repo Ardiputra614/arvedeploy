@@ -194,10 +194,25 @@ func (m *MemoryStore) CreateProject(_ context.Context, p *models.Project) error 
 func (m *MemoryStore) UpdateProject(_ context.Context, p *models.Project) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.projects[p.ID]; !ok {
+	current, ok := m.projects[p.ID]
+	if !ok {
 		return ErrNotFound
 	}
-	m.projects[p.ID] = *p
+	updated := *p
+	updated.Maintenance = current.Maintenance
+	m.projects[p.ID] = updated
+	return nil
+}
+
+func (m *MemoryStore) SetProjectMaintenance(_ context.Context, id string, on bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.projects[id]
+	if !ok {
+		return ErrNotFound
+	}
+	p.Maintenance = on
+	m.projects[id] = p
 	return nil
 }
 
