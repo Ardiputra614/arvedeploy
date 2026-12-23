@@ -26,6 +26,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/build"
 	"github.com/arvedeploy/arvedeploy/internal/config"
 	"github.com/arvedeploy/arvedeploy/internal/crypto"
+	"github.com/arvedeploy/arvedeploy/internal/dbinfo"
 	"github.com/arvedeploy/arvedeploy/internal/github"
 	"github.com/arvedeploy/arvedeploy/internal/models"
 	"github.com/arvedeploy/arvedeploy/internal/nginx"
@@ -55,7 +56,9 @@ type Server struct {
 	CertIssuer    CertIssuer
 	// Toolchains reports and installs Go/Node.js/PHP; nil disables the API.
 	Toolchains *toolchain.Manager
-	GitHub     *github.Client
+	// InspectDB reads a database's size and status; nil connects to it.
+	InspectDB func(context.Context, dbinfo.Target) dbinfo.Result
+	GitHub    *github.Client
 	// GitHubApp is nil unless ARVEDEPLOY_GITHUB_APP_* is configured.
 	GitHubApp *github.App
 	// GitHubLogin is nil unless ARVEDEPLOY_GITHUB_CLIENT_ID is configured.
@@ -266,6 +269,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/v1/projects/{id}/env/template", s.requireAuth(s.handleEnvTemplate))
 	mux.HandleFunc("PUT /api/v1/projects/{id}/env/{key}", s.requireAuth(s.handlePutEnv))
 	mux.HandleFunc("DELETE /api/v1/projects/{id}/env/{key}", s.requireAuth(s.handleDeleteEnv))
+	mux.HandleFunc("GET /api/v1/databases", s.requireAuth(s.handleListDatabases))
 	mux.HandleFunc("GET /api/v1/projects/{id}/database", s.requireAuth(s.handleGetProjectDatabase))
 	mux.HandleFunc("POST /api/v1/projects/{id}/database", s.requireAuth(s.handleProvisionDatabase))
 
