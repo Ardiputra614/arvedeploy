@@ -25,11 +25,18 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
 
 ## 4. Kontrol control plane
 - Password hashing dengan algoritma modern yang terkonfigurasi kuat.
-- MFA untuk owner/admin sebagai target rilis.
+- Login dua langkah opsional (TOTP, RFC 6238) untuk akun password. Secret
+  dienkripsi dengan master key, tiap kode hanya berlaku sekali, dan
+  mengaktifkan atau mematikannya butuh password. `arvedeploy 2fa-off` (root)
+  untuk autentikator yang hilang. Akun GitHub memakai 2FA GitHub.
 - RBAC server-side dan project-scoped authorization.
 - Session cookie HttpOnly, Secure pada HTTPS, SameSite sesuai alur.
 - CSRF protection untuk aksi berbasis cookie.
-- Rate limit login, terminal session, webhook, dan artifact intake.
+- Rate limit login (per IP; per akun 30 password salah atau 5 kode salah per 15
+  menit), terminal session, webhook, dan artifact intake. Email yang tidak
+  terdaftar dijawab dengan pesan dan lama proses yang sama.
+- Header panel: CSP (skrip hanya dari panel sendiri), `X-Frame-Options`,
+  `nosniff`, dan HSTS saat HTTPS aktif.
 - Audit log untuk aksi sensitif; jangan catat secret.
 
 ## 4.1 Akses panel dan akun owner
@@ -39,6 +46,9 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   (berlaku 30 hari); `arvedeploy panel reset-entry` membuat kode dan secret
   baru sekaligus mengeluarkan browser lama. Konfigurasi yang memuat secret
   disimpan mode 0640/0600.
+- `arvedeploy panel https DOMAIN` membuat port panel hanya menerima TLS. Permintaan
+  `http://` dialihkan tanpa menyentuh panel, kecuali webhook GitHub, dan cookie
+  diberi tanda `Secure`.
 - Webhook GitHub dikecualikan dari kode masuk dan diverifikasi HMAC SHA-256.
 - Port 80 tanpa domain aplikasi tidak menjawab (`return 444`).
 - Password owner diketik saat instalasi atau dibuat acak, ditampilkan hanya di
@@ -46,7 +56,9 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   terbentuk. `arvedeploy password` mengganti password lewat hash yang dibuat
   dari stdin (tidak pernah di argumen proses) dan mengakhiri semua sesi akun.
 - Login GitHub hanya untuk username di `ARVEDEPLOY_GITHUB_ALLOWED_LOGINS`
-  (kosong = tidak ada yang diizinkan); akun dicocokkan dengan ID numerik GitHub.
+  (kosong = tidak ada yang diizinkan). Isinya `username:ID`, dan yang dicocokkan
+  adalah ID-nya, karena username bisa berpindah pemilik. Username tanpa ID masih
+  diterima, kecuali username itu sudah dipakai akun lain di panel.
 
 ## 5. Secret management
 - Enkripsi secret saat tersimpan dengan key encryption terpisah.
@@ -81,7 +93,7 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
 - Koneksi WebSocket memakai cookie sesi dan wajib Origin yang sama dengan alamat panel (cookie juga `SameSite=Lax`).
 - Idle timeout 10 menit, batas sesi 30 menit, ditutup saat logout atau saat sesi login berakhir (dicek tiap 30 detik), satu terminal sekaligus per server.
 - Audit log mencatat `terminal.open` dan `terminal.close` (proyek, release, alasan, durasi). Ketikan tidak direkam.
-- Akses jaringan keluar sama dengan aplikasinya; belum ada allowlist egress.
+- Akses jaringan sama dengan aplikasinya, termasuk batas localhost di 7.1; belum ada allowlist egress.
 
 ## 7.1 Isolasi runtime native
 - Artifact tidak pernah dieksekusi oleh worker sebagai `arvedeploy` atau root.
@@ -107,6 +119,12 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
 - Port aplikasi (`30000–39999`) hanya menerima koneksi dari loopback:
   `arvedeploy-firewall.service` (nftables, tabel `inet arvedeploy`) menolak
   koneksi masuk baru dari luar tanpa mengubah ufw atau aturan lain.
+- Lewat loopback, proses `DynamicUser` (aplikasi, build, terminal; UID
+  61184–65519) hanya bisa membuka port 53, 80, 443, 3306, 5432, 6379, port yang
+  ditambah dengan `arvedeploy loopback allow PORT`, dan port yang proses
+  pendengarnya memakai UID yang sama. API panel, SSH, dan aplikasi project lain
+  ditolak. Aturannya berlaku per UID, jadi service `DynamicUser` lain di server
+  itu ikut dibatasi. Unix socket tidak dibatasi.
 - Deploy, rollback, restart, dan re-apply domain/TLS memakai advisory lock
   PostgreSQL per project agar tidak saling menimpa konfigurasi Nginx.
 - Environment aplikasi ditulis mode `0600` di luar release directory; user
@@ -124,8 +142,7 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
   webhook secret, atau file control plane.
 
 ## 7.2 Privilege escalation
-- Sudoers hanya mengizinkan `nginx -t`, `systemctl reload nginx`, wrapper
-  Certbot, helper runtime, helper build, `arvedeploy-toolchain`
+- Sudoers hanya mengizinkan `arvedeploy-api nginx-site`, wrapper Certbot, helper runtime, helper build, `arvedeploy-toolchain`
   (status/ensure/install), `arvedeploy-db create`, dan `arvedeploy-github
   apply` dengan argumen yang divalidasi.
 - `/opt/arvedeploy/arvedeploy-api files` (file manager) hanya bekerja di
@@ -159,8 +176,12 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
 - `arvedeploy-toolchain` hanya memasang Go, Node.js, PHP (versi tetap,
   diverifikasi SHA-256) dan MariaDB (paket Ubuntu bertanda tangan); inti
   WordPress diverifikasi per file ke checksum api.wordpress.org.
-- Worker hanya menulis site Nginx di `/etc/nginx/arvedeploy.d`; tidak ada akses
-  tulis ke seluruh `/etc/nginx`, `/etc/letsencrypt`, `/var/lib/letsencrypt`,
+- `arvedeploy-api nginx-site` adalah satu-satunya jalan API dan worker mengubah
+  Nginx. Helper root ini menerima satu permintaan JSON (project, hostname, port,
+  jenis, TLS, maintenance), memeriksa setiap nilai, menyusun sendiri isi
+  konfigurasi di `/etc/nginx/arvedeploy.d` (milik root), lalu menjalankan
+  `nginx -t` dan reload, dengan rollback bila gagal.
+- API dan worker tidak punya akses tulis ke `/etc/nginx`, `/etc/letsencrypt`, `/var/lib/letsencrypt`,
   `/var/www/certbot`, atau `/var/log/letsencrypt`. Certbot berjalan sebagai root
   lewat wrapper terbatas.
 - Tidak ada akses sudo generik (`ALL=(ALL) NOPASSWD: ALL`).

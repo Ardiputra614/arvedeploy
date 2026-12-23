@@ -58,7 +58,7 @@ apply() {
   match "${CLIENT_SECRET}" '[A-Za-z0-9._-]{8,255}' || fail "invalid CLIENT_SECRET"
   match "${APP_WEBHOOK_SECRET}" '[A-Za-z0-9._-]{8,255}' || fail "invalid APP_WEBHOOK_SECRET"
   match "${PUBLIC_URL}" 'https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?' || fail "invalid PUBLIC_URL"
-  [ -z "${ALLOW_LOGIN}" ] || match "${ALLOW_LOGIN}" '[A-Za-z0-9][A-Za-z0-9-]{0,38}' || fail "invalid ALLOW_LOGIN"
+  [ -z "${ALLOW_LOGIN}" ] || match "${ALLOW_LOGIN}" '[A-Za-z0-9][A-Za-z0-9-]{0,38}(:[0-9]{1,18})?' || fail "invalid ALLOW_LOGIN"
   # Length and alphabet only: a regex repeat this large is costly in grep.
   [ "${#PEM_B64}" -ge 100 ] && [ "${#PEM_B64}" -le 20000 ] \
     && [ -z "$(printf '%s' "${PEM_B64}" | tr -d 'A-Za-z0-9+/=')" ] || fail "invalid PEM_B64"

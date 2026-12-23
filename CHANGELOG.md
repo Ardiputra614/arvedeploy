@@ -12,6 +12,26 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
   saat "Buat database" diklik; pasang dari menu Toolchain bila perlu.
   Database MariaDB yang sudah ada tetap berjalan seperti sebelumnya.
 
+### Security (2026-12)
+- **Panel lewat HTTPS dengan satu perintah.** `arvedeploy panel https DOMAIN`
+  membuat sertifikat Let's Encrypt dan membuat port panel hanya menerima TLS,
+  dengan HSTS dan cookie `Secure`. `--domain` bersama `--acme-email` saat
+  instalasi langsung mengaktifkannya; sebelumnya sertifikat dibuat tapi tidak
+  dipakai panel. `arvedeploy info` memberi peringatan selama panel masih http.
+- **Login dua langkah** opsional untuk akun password (Pengaturan → Login dua
+  langkah), batas percobaan per akun, dan waktu jawaban yang sama untuk email
+  yang tidak terdaftar. `arvedeploy 2fa-off` bila autentikator hilang.
+- **Aplikasi dipisah di localhost.** Aplikasi, build, dan terminal hanya bisa
+  membuka layanan bersama dan port miliknya sendiri. Tambah port dengan
+  `arvedeploy loopback allow PORT`; port yang sudah dipakai aplikasi
+  dipertahankan otomatis pada update pertama.
+- **Konfigurasi Nginx ditulis helper root** dari nilai yang diperiksa; layanan
+  panel tidak lagi punya izin menulis atau memuat ulang Nginx.
+- Header CSP, `X-Frame-Options`, `nosniff`, dan `Referrer-Policy` di halaman panel.
+- Login GitHub pertama dicocokkan dengan ID akun, bukan hanya username.
+- Butuh `sudo arvedeploy update` (migrasi 013). Tes baru:
+  `sudo bash scripts/ci/security-test.sh`.
+
 ### Added (2026-12)
 - **Mode maintenance per project.** Tombol *Maintenance* di halaman project
   menampilkan halaman pemeliharaan (503) di semua domain project tanpa

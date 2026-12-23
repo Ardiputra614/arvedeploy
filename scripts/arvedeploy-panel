@@ -8,9 +8,15 @@
 #                                      defaults to a random free port.
 #   arvedeploy-panel reset-entry       new random entry path; old links stop
 #                                      working
+#   arvedeploy-panel https DOMAIN [EMAIL]
+#                                      serve the panel over HTTPS only, with a
+#                                      Let's Encrypt certificate for DOMAIN
+#   arvedeploy-panel https off         back to plain HTTP
 #   arvedeploy-panel disable           classic mode: panel on port 80 at the
 #                                      server's IP and domain
 #   arvedeploy-panel apply             re-render nginx from the saved settings
+#   arvedeploy-panel 2fa-off [EMAIL]   turn off two-step login for the owner (or
+#                                      EMAIL) after losing the authenticator
 #   arvedeploy-panel password [EMAIL]  set a new password for the owner (or
 #                                      EMAIL); Enter generates one. Signs the
 #                                      account out everywhere.
@@ -19,6 +25,10 @@
 # opened http://SERVER:PORT/ENTRY once; that sets an HttpOnly cookie for 30
 # days. GitHub webhooks (/api/v1/webhooks/) stay reachable without it.
 # Port 80 then only serves app domains; unknown hosts get no answer.
+#
+# With HTTPS on, plain http:// requests to the panel are redirected to the
+# HTTPS address and never reach the panel. The one exception is the signed
+# GitHub webhook, which GitHub does not resend after a redirect.
 set -euo pipefail
 
 PANEL_ENV="${ARVEDEPLOY_PANEL_ENV:-/etc/arvedeploy/panel.env}"
@@ -32,6 +42,8 @@ CATCHALL_LINK="${NGINX_DIR}/sites-enabled/arvedeploy-default.conf"
 NO_RELOAD="${ARVEDEPLOY_PANEL_NO_RELOAD:-}"
 ENV_FILE="${ARVEDEPLOY_ENV_FILE:-/etc/arvedeploy/arvedeploy.env}"
 API_BIN="${ARVEDEPLOY_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
+CERT_ROOT="${ARVEDEPLOY_CERT_ROOT:-/etc/letsencrypt/live}"
+CERTBOT="${ARVEDEPLOY_PANEL_CERTBOT:-certbot}"
 
 fail() {
   echo "arvedeploy-panel: $*" >&2
@@ -40,7 +52,7 @@ fail() {
 
 [[ "$(id -u)" -eq 0 || -n "${ARVEDEPLOY_PANEL_ENV:-}" ]] || fail "run as root (sudo)"
 
-MODE="" PORT="" ENTRY="" SECRET=""
+MODE="" PORT="" ENTRY="" SECRET="" HTTPS_DOMAIN=""
 load() {
   [[ -f "${PANEL_ENV}" ]] || return 0
   # Plain KEY=value lines written by save(); never sourced.
@@ -48,13 +60,14 @@ load() {
   PORT="$(sed -n 's/^PANEL_PORT=\([0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
   ENTRY="$(sed -n 's/^PANEL_ENTRY=\([a-z0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
   SECRET="$(sed -n 's/^PANEL_SECRET=\([a-f0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
+  HTTPS_DOMAIN="$(sed -n 's/^PANEL_HTTPS_DOMAIN=\([a-z0-9.-]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
 }
 
 save() {
   install -d -m 0750 "$(dirname "${PANEL_ENV}")"
   umask 077
-  printf 'PANEL_MODE=%s\nPANEL_PORT=%s\nPANEL_ENTRY=%s\nPANEL_SECRET=%s\n' \
-    "${MODE}" "${PORT}" "${ENTRY}" "${SECRET}" > "${PANEL_ENV}.tmp"
+  printf 'PANEL_MODE=%s\nPANEL_PORT=%s\nPANEL_ENTRY=%s\nPANEL_SECRET=%s\nPANEL_HTTPS_DOMAIN=%s\n' \
+    "${MODE}" "${PORT}" "${ENTRY}" "${SECRET}" "${HTTPS_DOMAIN}" > "${PANEL_ENV}.tmp"
   mv "${PANEL_ENV}.tmp" "${PANEL_ENV}"
 }
 
@@ -95,15 +108,100 @@ public_ip() {
   echo "${ip:-SERVER_IP}"
 }
 
+have_cert() { # DOMAIN
+  [[ -s "${CERT_ROOT}/$1/fullchain.pem" && -s "${CERT_ROOT}/$1/privkey.pem" ]]
+}
+
+https_origin() { # the panel's HTTPS address without a path
+  if [[ "${MODE}" == port ]]; then echo "https://${HTTPS_DOMAIN}:${PORT}"; else echo "https://${HTTPS_DOMAIN}"; fi
+}
+
+# Turns the rendered panel site (FILE) into an HTTPS-only one. In port mode the
+# same port switches to TLS, so no unencrypted panel port is left open. nginx
+# reports plain HTTP on it as 497, answered with a redirect (or, for the
+# signed GitHub webhook, passed on). In classic mode port 80 only redirects.
+enable_tls() { # FILE
+  local origin out
+  origin="$(https_origin)"
+  out="$(mktemp)"
+  awk -v origin="${origin}" -v domain="${HTTPS_DOMAIN}" -v certs="${CERT_ROOT}/${HTTPS_DOMAIN}" '
+    function webhook_proxy() {
+      print "        client_max_body_size 25m;"
+      print "        proxy_pass http://127.0.0.1:8080;"
+      print "        proxy_http_version 1.1;"
+      print "        proxy_set_header Host $host;"
+      print "        proxy_set_header X-Real-IP $remote_addr;"
+      print "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"
+      print "        proxy_set_header X-Forwarded-Proto http;"
+    }
+    /^    listen 80 default_server;/ {
+      # Classic mode: this server block becomes the redirect and the panel
+      # continues in a new one on 443.
+      print
+      print "    server_name _;"
+      print ""
+      print "    location /.well-known/acme-challenge/ {"
+      print "        root /var/www/certbot;"
+      print "    }"
+      print "    location ^~ /api/v1/webhooks/ {"
+      webhook_proxy()
+      print "    }"
+      print "    location / {"
+      print "        return 301 " origin "$request_uri;"
+      print "    }"
+      print "}"
+      print ""
+      print "server {"
+      print "    listen 443 ssl;"
+      print "    listen [::]:443 ssl;"
+      print "    server_name " domain ";"
+      classic = 1
+      next
+    }
+    /^    listen .*;/ { sub(/;/, " ssl;"); print; next }
+    /^    server_name _;/ {
+      if (!classic) {
+        print
+        print ""
+        print "    error_page 497 = @arvedeploy_plain_http;"
+        print "    location @arvedeploy_plain_http {"
+        print "        if ($request_uri !~ \"^/api/v1/webhooks/\") { return 301 " origin "$request_uri; }"
+        webhook_proxy()
+        print "    }"
+      }
+      print ""
+      print "    ssl_certificate " certs "/fullchain.pem;"
+      print "    ssl_certificate_key " certs "/privkey.pem;"
+      print "    ssl_protocols TLSv1.2 TLSv1.3;"
+      next
+    }
+    /^ *# panel-hsts$/ {
+      sub(/# panel-hsts/, "add_header Strict-Transport-Security \"max-age=31536000\" always;")
+    }
+    { print }
+  ' "$1" > "${out}"
+  [[ "$(grep -c 'ssl_certificate ' "${out}")" -eq 1 && "$(grep -c 'Strict-Transport-Security' "${out}")" -eq 2 ]] \
+    || fail "template did not render (https)"
+  mv "${out}" "$1"
+}
+
 # Writes the panel site for the saved mode. Every gated location returns 404
 # unless the entry cookie matches. (A map in http context would need a larger
 # map_hash_bucket_size for the long secret; this changes nothing global.)
 render() {
   [[ -f "${TEMPLATE}" ]] || fail "template ${TEMPLATE} not found; re-run install.sh"
-  local tmp
+  local tmp tls="" cookie_flags="HttpOnly; SameSite=Lax"
   tmp="$(mktemp)"
+  if [[ -n "${HTTPS_DOMAIN}" ]]; then
+    if have_cert "${HTTPS_DOMAIN}"; then
+      tls=1
+      cookie_flags="${cookie_flags}; Secure"
+    else
+      echo "Warning: no certificate for ${HTTPS_DOMAIN} in ${CERT_ROOT}; the panel stays on plain HTTP. Run: arvedeploy panel https ${HTTPS_DOMAIN}" >&2
+    fi
+  fi
   if [[ "${MODE}" == port ]]; then
-    awk -v port="${PORT}" -v entry="${ENTRY}" -v secret="${SECRET}" '
+    awk -v port="${PORT}" -v entry="${ENTRY}" -v secret="${SECRET}" -v flags="${cookie_flags}" '
       /listen 80 default_server;/ {
         print "    listen " port ";"
         print "    listen [::]:" port ";"
@@ -114,7 +212,7 @@ render() {
         print ""
         print "    # Security entrance: open /" entry " once to unlock the panel in this browser."
         print "    location = /" entry " {"
-        print "        add_header Set-Cookie \"arvedeploy_entry=" secret "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax\" always;"
+        print "        add_header Set-Cookie \"arvedeploy_entry=" secret "; Path=/; Max-Age=2592000; " flags "\" always;"
         print "        add_header Cache-Control \"no-store\" always;"
         print "        return 302 /;"
         print "    }"
@@ -163,6 +261,11 @@ NGINX
   else
     cp "${TEMPLATE}" "${tmp}"
     rm -f "${MAP}" "${CATCHALL_LINK}" "${CATCHALL}"
+  fi
+  if [[ -n "${tls}" ]]; then
+    enable_tls "${tmp}"
+  else
+    sed -i '/^ *# panel-hsts$/d' "${tmp}"
   fi
   # The site holds the cookie secret: not world-readable.
   install -m 0640 "${tmp}" "${SITE}"
@@ -223,7 +326,9 @@ info() {
   ip="$(public_ip)"
   domain="$(panel_domain)"
   email="$(owner_email)"
-  if [[ "${MODE}" == port ]]; then
+  if [[ -n "${HTTPS_DOMAIN}" ]] && have_cert "${HTTPS_DOMAIN}"; then
+    echo "Panel    : $(https_origin)/$([[ "${MODE}" != port ]] || echo "${ENTRY}")"
+  elif [[ "${MODE}" == port ]]; then
     echo "Panel    : http://${ip}:${PORT}/${ENTRY}"
     [[ -z "${domain}" ]] || echo "Domain   : http://${domain}:${PORT}/${ENTRY}"
   else
@@ -235,6 +340,80 @@ info() {
     echo "Catatan  : buka alamat lengkap di atas sekali per browser; tanpa kode di akhir, panel menjawab 404."
     echo "           Izinkan TCP ${PORT} di firewall cloud/security group."
   fi
+  if [[ -z "${HTTPS_DOMAIN}" ]] || ! have_cert "${HTTPS_DOMAIN}"; then
+    echo "Perhatian: panel masih lewat http. Password dan isi terminal bisa dibaca orang di jaringan yang sama."
+    echo "           Arahkan sebuah domain ke server ini, lalu: arvedeploy panel https DOMAIN"
+  fi
+}
+
+acme_email() {
+  local email=""
+  [[ ! -r "${ENV_FILE}" ]] || email="$(sed -n "s/^ARVEDEPLOY_ACME_EMAIL=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "${ENV_FILE}" | head -n1)"
+  # Otherwise the one saved in the dashboard (Pengaturan > HTTPS).
+  [[ -n "${email}" ]] || email="$(psql_db 2>/dev/null <<<"SELECT value FROM settings WHERE key = 'acme_email'" | head -n1 || true)"
+  echo "${email}"
+}
+
+set_https() { # DOMAIN|off [EMAIL]
+  load
+  [[ -n "${MODE}" ]] || MODE=classic
+  if [[ "$1" == off ]]; then
+    HTTPS_DOMAIN=""
+    save
+    render
+    info
+    return
+  fi
+  local domain email previous="${HTTPS_DOMAIN}"
+  domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  [[ "${#domain}" -le 253 && "${domain}" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || fail "not a valid domain: $1"
+  if ! have_cert "${domain}"; then
+    email="${2:-$(acme_email)}"
+    [[ "${email}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$ ]] \
+      || fail "Let's Encrypt needs a contact email: arvedeploy panel https ${domain} you@example.com"
+    command -v "${CERTBOT}" >/dev/null 2>&1 || fail "certbot is not installed (apt-get install certbot)"
+    # Port 80 answers the challenge in every mode, so the panel's own port
+    # stays as it is until the certificate exists.
+    "${CERTBOT}" certonly --webroot -w /var/www/certbot -d "${domain}" --cert-name "${domain}" \
+      --non-interactive --agree-tos -m "${email}" --keep-until-expiring >&2 \
+      || fail "no certificate for ${domain}: point its DNS record at this server, open port 80, and try again (the panel was not changed)"
+    have_cert "${domain}" || fail "certbot finished but ${CERT_ROOT}/${domain} has no certificate"
+  fi
+  HTTPS_DOMAIN="${domain}"
+  save
+  # A subshell, so a refused configuration can be put back.
+  if ! ( render ); then
+    HTTPS_DOMAIN="${previous}"
+    save
+    ( render ) || true
+    fail "nginx refused the HTTPS panel; the previous setting was restored"
+  fi
+  info
+  local public_url
+  public_url="$(sed -n "s/^ARVEDEPLOY_PUBLIC_URL=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "${ENV_FILE}" 2>/dev/null | head -n1 || true)"
+  if [[ -n "${public_url}" && "${public_url}" != "$(https_origin)" ]]; then
+    echo "GitHub   : login dan webhook lama (${public_url}) tetap jalan. Supaya ikut https, ganti URL di"
+    echo "           pengaturan GitHub App dan ARVEDEPLOY_PUBLIC_URL menjadi $(https_origin) (docs/GITHUB_APP.md)."
+  fi
+  echo "Lanjut   : ganti password, karena yang lama pernah lewat http: arvedeploy password"
+}
+
+totp_off() { # [EMAIL]
+  local email="${1:-}" updated
+  [[ -n "${email}" ]] || email="$(owner_email)"
+  [[ -n "${email}" ]] || fail "no owner account found"
+  updated="$(psql_db -v "email=${email}" <<'SQL'
+WITH u AS (
+  UPDATE users SET totp_secret = NULL, totp_enabled = FALSE
+  WHERE lower(email) = lower(:'email') RETURNING id
+), s AS (
+  DELETE FROM sessions WHERE user_id IN (SELECT id FROM u) RETURNING 1
+)
+SELECT count(*) FROM u;
+SQL
+)" || fail "could not update the account"
+  [[ "${updated}" == 1 ]] || fail "no account with email ${email}"
+  echo "Login dua langkah untuk ${email} dimatikan dan semua sesinya dikeluarkan."
 }
 
 set_password() {
@@ -323,6 +502,14 @@ case "${cmd}" in
     render
     info
     ;;
+  https)
+    [[ "$#" -ge 2 && "$#" -le 3 ]] || fail "usage: https DOMAIN|off [EMAIL]"
+    set_https "$2" "${3:-}"
+    ;;
+  2fa-off)
+    [[ "$#" -le 2 ]] || fail "usage: 2fa-off [EMAIL]"
+    totp_off "${2:-}"
+    ;;
   password)
     [[ "$#" -le 2 ]] || fail "usage: password [EMAIL]"
     set_password "${2:-}"
@@ -337,7 +524,7 @@ case "${cmd}" in
     [[ "${MODE}" != port ]] || open_firewall
     ;;
   *)
-    sed -n '3,21p' "$0" >&2
+    sed -n '3,28p' "$0" >&2
     exit 1
     ;;
 esac

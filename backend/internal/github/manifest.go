@@ -84,6 +84,7 @@ type ManifestApp struct {
 	WebhookSecret string `json:"webhook_secret"`
 	PEM           string `json:"pem"`
 	Owner         struct {
+		ID    int64  `json:"id"`
 		Login string `json:"login"`
 		Type  string `json:"type"`
 	} `json:"owner"`

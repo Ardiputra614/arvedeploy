@@ -41,6 +41,13 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "nginx-site" {
+		if err := nginxSiteCommand(os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "nginx-site:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
@@ -76,7 +83,7 @@ func main() {
 	}
 	srv.Switcher = &traffic.Switcher{
 		Runtime:  srv.Runtime,
-		Nginx:    &nginx.Manager{SitesDir: cfg.NginxSitesDir, Runner: nginx.ExecRunner{Sudo: cfg.NginxUseSudo}},
+		Nginx:    nginx.NewManager(cfg.NginxSitesDir, cfg.NginxUseSudo),
 		Store:    st,
 		SSLMode:  cfg.SSLMode,
 		CertRoot: cfg.CertRoot,

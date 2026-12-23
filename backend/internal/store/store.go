@@ -23,7 +23,14 @@ type Store interface {
 	GetUserByEmail(ctx context.Context, email string) (*models.User, error)
 	GetUserByID(ctx context.Context, id string) (*models.User, error)
 	GetUserByGitHubID(ctx context.Context, githubID int64) (*models.User, error)
+	// GetUserByGitHubLogin finds the account last seen with a GitHub username.
+	GetUserByGitHubLogin(ctx context.Context, login string) (*models.User, error)
 	CreateUser(ctx context.Context, u *models.User) error
+	// SetUserTOTP stores the encrypted authenticator secret (nil removes it).
+	SetUserTOTP(ctx context.Context, userID string, secret []byte, enabled bool) error
+	// UseTOTPStep records that a code of this time step was used. It returns
+	// false when the same or a later step was already used.
+	UseTOTPStep(ctx context.Context, userID string, step int64) (bool, error)
 	CountUsers(ctx context.Context) (int, error)
 	ListMemberships(ctx context.Context, userID string) ([]models.Membership, error)
 	AddMembership(ctx context.Context, m *models.Membership) error

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { apiFetch, setCsrfToken, AuthProviders, DeviceLoginStart, SessionUser } from './api';
+import { apiFetch, setCsrfToken, AuthProviders, DeviceLoginStart, SessionUser, totpErrorMessage } from './api';
 
 const LOGIN_ERRORS: Record<string, string> = {
   denied: 'Login GitHub dibatalkan.',
@@ -20,6 +20,8 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
   const [providers, setProviders] = useState<AuthProviders | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState(initialError ? LOGIN_ERRORS[initialError] || 'Login gagal.' : '');
   const [device, setDevice] = useState<DeviceLoginStart | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -40,12 +42,18 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
     try {
       const res = await apiFetch<{ user: SessionUser; csrf_token: string }>('/api/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, code: needsCode ? code : '' }),
       });
       setCsrfToken(res.csrf_token);
       await onLoggedIn(res.user);
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      setCode('');
+      if (message === 'totp_required') {
+        setNeedsCode(true);
+        return;
+      }
+      setError(totpErrorMessage(message));
     }
   }
 
@@ -148,9 +156,21 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
             <button className="nav-btn" style={{ width: '100%' }} onClick={() => setShowPassword(true)}>Masuk dengan email dan password</button>
           ) : (
             <form onSubmit={passwordLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <label className="field">Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-              <label className="field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-              <button className="primary" type="submit">Masuk</button>
+              {needsCode ? (
+                <>
+                  <label className="field">Kode dari aplikasi autentikator
+                    <input inputMode="numeric" autoComplete="one-time-code" maxLength={7} autoFocus value={code} onChange={(e) => setCode(e.target.value)} required />
+                  </label>
+                  <button className="primary" type="submit">Masuk</button>
+                  <button className="nav-btn" type="button" onClick={() => { setNeedsCode(false); setCode(''); setError(''); }}>Kembali</button>
+                </>
+              ) : (
+                <>
+                  <label className="field">Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+                  <label className="field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+                  <button className="primary" type="submit">Masuk</button>
+                </>
+              )}
             </form>
           )}
         </>

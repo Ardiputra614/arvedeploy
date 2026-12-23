@@ -1,18 +1,55 @@
 #!/usr/sbin/nft -f
-# ARVEDEPLOY app port guard.
+# ARVEDEPLOY port guard.
 #
-# Every app process gets a port in 30000-39999 and is meant to be reached only
-# through nginx. Apps that bind 0.0.0.0 (":"+PORT, common in Go) would
-# otherwise be reachable directly from the internet, bypassing nginx, TLS and
-# domain routing. Drop inbound traffic to that range unless it arrives on
-# loopback. Replies to the host's own outbound connections are allowed. This
-# table is separate from ufw/iptables rules and only drops.
+# 1. Inbound: every app process gets a port in 30000-39999 and is meant to be
+#    reached only through nginx. Apps that bind 0.0.0.0 (":"+PORT, common in
+#    Go) would otherwise be reachable directly from the internet, bypassing
+#    nginx, TLS and domain routing. Drop inbound traffic to that range unless
+#    it arrives on loopback. Replies to the host's own outbound connections
+#    are allowed.
+# 2. Loopback: apps, builds and project terminals run as systemd dynamic
+#    users (UID 61184-65519). Over loopback they may reach only the shared
+#    services in app_loopback_tcp and whatever they listen on themselves, so
+#    one compromised site cannot talk to the panel API, SSH, another project's
+#    app or an internal admin port. Add a port with
+#    "arvedeploy loopback allow PORT".
+#
+# This table is separate from ufw/iptables rules and only drops.
 
 # Create-then-delete makes reloading idempotent.
 table inet arvedeploy {}
 delete table inet arvedeploy
 
 table inet arvedeploy {
+	# DNS, nginx, MariaDB, PostgreSQL, Redis. The databases check their own
+	# passwords and only accept a project's user for its own database.
+	set app_loopback_tcp {
+		type inet_service
+		elements = { 53, 80, 443, 3306, 5432, 6379 }
+	}
+
+	# Loopback connections apps opened to any other port, as
+	# client port . server port, and the same with the client's UID.
+	set app_pending {
+		type inet_service . inet_service
+		size 65535
+		flags dynamic,timeout
+		timeout 15s
+	}
+	set app_flows {
+		type uid . inet_service . inet_service
+		size 65535
+		flags dynamic,timeout
+		timeout 15s
+	}
+	# Connections whose server turned out to belong to someone else.
+	set app_refused {
+		type inet_service . inet_service
+		size 65535
+		flags dynamic,timeout
+		timeout 15s
+	}
+
 	chain input {
 		type filter hook input priority filter; policy accept;
 		iifname "lo" accept
@@ -23,4 +60,45 @@ table inet arvedeploy {
 		tcp dport 30000-39999 drop
 		udp dport 30000-39999 drop
 	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+		oifname != "lo" accept
+		tcp flags & (fin|syn|rst|ack) == syn jump loopback_open
+		tcp flags & (fin|syn|rst|ack) == (syn|ack) jump loopback_answer
+		meta skuid 61184-65519 ct state new udp dport != 53 reject
+	}
+
+	# First packet of a loopback connection.
+	chain loopback_open {
+		tcp dport @app_loopback_tcp accept
+		meta skuid 61184-65519 jump app_open
+		# Anyone else (nginx, the panel) reusing the same port pair must not
+		# inherit an app's pending entry.
+		delete @app_pending { tcp sport . tcp dport }
+	}
+
+	chain app_open {
+		# The panel API and SSH are never an app's own port: refuse at once.
+		tcp dport { 22, 8080 } reject with tcp reset
+		tcp sport . tcp dport @app_refused reject with tcp reset
+		update @app_pending { tcp sport . tcp dport }
+		update @app_flows { meta skuid . tcp sport . tcp dport }
+		# Accept only if both entries were stored; a full table fails closed.
+		tcp sport . tcp dport @app_pending meta skuid . tcp sport . tcp dport @app_flows accept
+		drop
+	}
+
+	# The server's answer carries the server process's UID. When an app opened
+	# the connection it passes only if both ends have the same UID; otherwise
+	# nothing is established and the client's retry is refused.
+	chain loopback_answer {
+		tcp dport . tcp sport != @app_pending accept
+		meta skuid . tcp dport . tcp sport @app_flows accept
+		update @app_refused { tcp dport . tcp sport }
+		drop
+	}
 }
+
+# Extra loopback ports for apps ("arvedeploy loopback allow PORT").
+include "/etc/arvedeploy/firewall.d/*.nft"

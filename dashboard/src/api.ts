@@ -164,6 +164,20 @@ export interface SessionUser {
   id?: string;
   email: string;
   github_login?: string;
+  /** Password logins of this account also ask for an authenticator code. */
+  totp_enabled?: boolean;
+}
+
+/** totpErrorMessage translates the API's two-step login errors. */
+export function totpErrorMessage(message: string): string {
+  return ({
+    'invalid credentials': 'Email atau password salah.',
+    'wrong password': 'Password salah.',
+    'wrong or expired code': 'Kode salah atau sudah dipakai. Tunggu kode berikutnya, lalu coba lagi.',
+    'too many wrong codes; try again in 15 minutes': 'Terlalu banyak kode salah. Coba lagi 15 menit lagi.',
+    'too many wrong passwords; try again in 15 minutes': 'Terlalu banyak password salah. Coba lagi 15 menit lagi.',
+    'too many failed logins for this account; try again in 15 minutes': 'Terlalu banyak percobaan untuk akun ini. Coba lagi 15 menit lagi.',
+  } as Record<string, string>)[message] || message;
 }
 
 /** Deployment statuses that will not change any more. */

@@ -63,7 +63,8 @@ type Config struct {
 	GitHubAppKeyPath     string
 	GitHubClientID       string
 	GitHubClientSecret   string
-	// GitHubAllowedLogins are GitHub usernames allowed to sign in with GitHub.
+	// GitHubAllowedLogins are GitHub accounts (username or username:ID)
+	// allowed to sign in with GitHub.
 	// A new account is created for them on first sign-in with the owner role.
 	GitHubAllowedLogins []string
 	// PublicURL is the dashboard origin used for OAuth redirects, e.g.
@@ -153,10 +154,20 @@ func (c *Config) BaseURL() string {
 	return ""
 }
 
-// GitHubLoginAllowed reports whether a GitHub login may create an account.
-func (c *Config) GitHubLoginAllowed(login string) bool {
+// GitHubLoginAllowed reports whether a GitHub account may create an ARVEDEPLOY
+// account. An entry is "username:ID" (written by the arvedeploy command) or
+// just "username". A username can be given up and taken by someone else, so an
+// entry with an ID is matched by the ID alone.
+func (c *Config) GitHubLoginAllowed(login string, id int64) bool {
 	for _, allowed := range c.GitHubAllowedLogins {
-		if strings.EqualFold(strings.TrimPrefix(allowed, "@"), login) {
+		name, wantID, pinned := strings.Cut(strings.TrimPrefix(allowed, "@"), ":")
+		if pinned {
+			if n, err := strconv.ParseInt(wantID, 10, 64); err == nil && n > 0 && n == id {
+				return true
+			}
+			continue
+		}
+		if name != "" && strings.EqualFold(name, login) {
 			return true
 		}
 	}

@@ -302,8 +302,8 @@ func (s *Server) handleGitHubDevicePoll(w http.ResponseWriter, r *http.Request) 
 
 // signInGitHubUser maps a GitHub user token to an ARVEDEPLOY user. Accounts
 // are matched by numeric GitHub id. A new account is created only for logins
-// listed in ARVEDEPLOY_GITHUB_ALLOWED_LOGINS; it receives the global owner
-// role. Email addresses are never used to link accounts.
+// listed in ARVEDEPLOY_GITHUB_ALLOWED_LOGINS, and never for a username an
+// existing account already had; it receives the global owner role. Email addresses are never used to link accounts.
 func (s *Server) signInGitHubUser(ctx context.Context, userToken string) (*models.User, error) {
 	gh, err := s.githubClient().CurrentUser(ctx, userToken)
 	if err != nil {
@@ -319,7 +319,17 @@ func (s *Server) signInGitHubUser(ctx context.Context, userToken string) (*model
 	if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if !s.Cfg.GitHubLoginAllowed(gh.Login) {
+	allowed := s.Cfg.GitHubLoginAllowed(gh.Login, gh.ID)
+	if allowed {
+		// The username belongs to an existing account with another ID: it was
+		// given up on GitHub and taken by someone else.
+		if _, err := s.Store.GetUserByGitHubLogin(ctx, gh.Login); err == nil {
+			allowed = false
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	if !allowed {
 		audID, _ := crypto.RandomHex(8)
 		_ = s.Store.RecordAudit(ctx, &models.AuditLog{
 			ID: "aud_" + audID, ActorID: "-", Action: "auth.github_login_rejected",

@@ -27,6 +27,7 @@ type MemoryStore struct {
 	githubConn    *models.GitHubConnection
 	installations map[int64]models.GitHubInstallation
 	authFlows     map[string]models.AuthFlow
+	totpSteps     map[string]int64
 	nextLogID     int64
 	// cancelRequests holds deployments a user asked to stop while running.
 	cancelRequests map[string]time.Time
@@ -49,6 +50,7 @@ func NewMemoryStore() *MemoryStore {
 
 		installations: make(map[int64]models.GitHubInstallation),
 		authFlows:     make(map[string]models.AuthFlow),
+		totpSteps:     make(map[string]int64),
 	}
 }
 

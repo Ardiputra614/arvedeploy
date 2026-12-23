@@ -164,8 +164,9 @@ func githubAppHelperInput(app *github.ManifestApp, origin string) []byte {
 	fmt.Fprintf(&b, "CLIENT_SECRET=%s\n", app.ClientSecret)
 	fmt.Fprintf(&b, "APP_WEBHOOK_SECRET=%s\n", app.WebhookSecret)
 	fmt.Fprintf(&b, "PUBLIC_URL=%s\n", origin)
-	if app.Owner.Type == "User" && app.Owner.Login != "" {
-		fmt.Fprintf(&b, "ALLOW_LOGIN=%s\n", app.Owner.Login)
+	if app.Owner.Type == "User" && app.Owner.Login != "" && app.Owner.ID > 0 {
+		// Pinned to the account ID: usernames can change hands.
+		fmt.Fprintf(&b, "ALLOW_LOGIN=%s:%d\n", app.Owner.Login, app.Owner.ID)
 	}
 	fmt.Fprintf(&b, "PEM_B64=%s\n", base64.StdEncoding.EncodeToString([]byte(app.PEM)))
 	return b.Bytes()

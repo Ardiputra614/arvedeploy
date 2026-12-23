@@ -45,7 +45,7 @@ func TestGitHubManifestFlow(t *testing.T) {
 			"id": 4242, "slug": "arvedeploy-abc123", "name": "arvedeploy-abc123",
 			"client_id": "Iv23liTESTCLIENT", "client_secret": strings.Repeat("c", 40),
 			"webhook_secret": strings.Repeat("w", 40), "pem": pemKey,
-			"owner": map[string]any{"login": "Ardiputra614", "type": "User"},
+			"owner": map[string]any{"id": 93167946, "login": "Ardiputra614", "type": "User"},
 		})
 	}))
 	defer gh.Close()
@@ -113,7 +113,7 @@ func TestGitHubManifestFlow(t *testing.T) {
 	got := string(applied)
 	for _, want := range []string{
 		"APP_ID=4242\n", "APP_SLUG=arvedeploy-abc123\n", "CLIENT_ID=Iv23liTESTCLIENT\n",
-		"PUBLIC_URL=http://203.0.113.7:24085\n", "ALLOW_LOGIN=Ardiputra614\n",
+		"PUBLIC_URL=http://203.0.113.7:24085\n", "ALLOW_LOGIN=Ardiputra614:93167946\n",
 		"PEM_B64=" + base64.StdEncoding.EncodeToString([]byte(pemKey)) + "\n",
 	} {
 		if !strings.Contains(got, want) {

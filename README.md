@@ -82,7 +82,7 @@ Catat password itu: setelah akun dibuat, password tidak disimpan lagi di server.
 | `--admin-email EMAIL` | ditanyakan | Wajib di instalasi pertama non-interaktif |
 | `--admin-password PASS` | ditanyakan / dibuat | Minimal 12 karakter |
 | `--panel-port PORT\|random\|classic` | `random` (instalasi baru) | Port panel; `classic` = panel di port 80 |
-| `--domain HOSTNAME` | — | Domain panel (opsional) |
+| `--domain HOSTNAME` | — | Domain panel (opsional). Dengan `--acme-email`, panel langsung memakai HTTPS |
 | `--acme-email EMAIL` | — | Email Let's Encrypt untuk HTTPS (bisa diisi nanti di Pengaturan > HTTPS) |
 | `--ssl auto\|manual\|off` | `auto` | Mode TLS |
 | `--access both\|domain\|ip` | `both` | Mode akses panel |
@@ -111,6 +111,21 @@ arvedeploy panel reset-entry     # kode masuk baru; link lama tidak berlaku
 arvedeploy panel classic         # panel di port 80 tanpa kode masuk
 ```
 
+### Panel lewat HTTPS
+
+Tanpa HTTPS, password dan isi terminal lewat jaringan tanpa enkripsi. Arahkan sebuah subdomain (A record, tanpa proxy) ke IP server, lalu:
+
+```bash
+arvedeploy panel https panel.domainmu.com   # sertifikat Let's Encrypt, panel pindah ke https
+arvedeploy password                         # ganti password yang pernah lewat http
+```
+
+Port panel tetap sama dan hanya menerima HTTPS; alamat `http://` lama dialihkan otomatis. Webhook GitHub lama tetap diterima. Kembali ke http: `arvedeploy panel https off`.
+
+### Login dua langkah
+
+**Pengaturan → Login dua langkah** membuat login dengan password juga meminta kode 6 angka dari aplikasi autentikator. Kehilangan aplikasinya: `arvedeploy 2fa-off` di server. Akun yang masuk lewat GitHub memakai two-factor authentication GitHub.
+
 ---
 
 ## ⌨️ Perintah `arvedeploy`
@@ -125,7 +140,10 @@ arvedeploy status                    # status layanan, health check, versi
 arvedeploy logs api -f               # log live: api | worker | nginx | install
 arvedeploy connect github            # hubungkan GitHub App (login GitHub, repo, auto deploy)
 arvedeploy disconnect github
+arvedeploy 2fa-off                   # matikan login dua langkah (autentikator hilang)
+arvedeploy panel https panel.domainmu.com   # panel hanya lewat HTTPS (atau: off)
 arvedeploy panel port 8888           # atau: random | classic | reset-entry
+arvedeploy loopback                  # port lokal yang boleh dipakai aplikasi (allow | deny PORT)
 arvedeploy domain apps sslip         # alamat otomatis <project>.<IP>.sslip.io
 arvedeploy domain apps apps.domainmu.com
 arvedeploy toolchain                 # Go, Node.js, PHP, MariaDB
@@ -188,6 +206,9 @@ Upload artifact manual (tar.gz) tetap tersedia untuk build di CI luar. Detail: [
 - Setiap aplikasi berjalan sebagai **`DynamicUser`** di unit systemd sendiri dengan `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `RestrictSUIDSGID`, tanpa capability, dibatasi `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`.
 - Release read-only. Data aplikasi di `/var/lib/arvedeploy/apps/<project>` (berbagi antar release lewat ACL grup project).
 - Port aplikasi `30000–39999` hanya bisa diakses lewat Nginx (firewall nftables `arvedeploy-firewall`).
+- Aplikasi, build, dan terminal tidak bisa membuka API panel, SSH, atau aplikasi project lain lewat `localhost`; yang terbuka hanya DNS, Nginx, PostgreSQL, MariaDB, Redis, dan port miliknya sendiri. Butuh layanan lokal lain (mis. Meilisearch)? `arvedeploy loopback allow 7700`.
+- Layanan panel tidak bisa menulis konfigurasi Nginx. Helper root menyusunnya dari nilai yang sudah diperiksa.
+- Login dibatasi per IP dan per akun, dengan login dua langkah opsional.
 - Build berjalan di sandbox systemd terpisah sebagai user sementara per build (`MemoryMax=1G`, `CPUQuota=200%`, batas waktu 20 menit), dengan perintah tetap per jenis project.
 - Deploy, rollback, dan restart memakai lock per project, sehingga tidak saling menimpa konfigurasi Nginx.
 - Unduhan toolchain dan inti WordPress diverifikasi checksum.
@@ -246,7 +267,7 @@ arvedeploy uninstall --purge-data    # hapus juga data, database arvedeploy, dan
 - Source build hanya dari `github.com`; pnpm/yarn, submodule, Git LFS, private Go module, dan Docker belum didukung.
 - Build berjalan di server yang sama dengan aplikasi; sandbox membatasi dampaknya, tetapi bukan isolasi setingkat VM.
 - Satu instance ARVEDEPLOY per server.
-- Di panel HTTP (tanpa domain/SSL), password dan login GitHub lewat koneksi tidak terenkripsi; pakai domain + HTTPS untuk produksi.
+- Di panel HTTP (tanpa domain/SSL), password dan login GitHub lewat koneksi tidak terenkripsi; untuk produksi jalankan `arvedeploy panel https DOMAIN`.
 
 ---
 

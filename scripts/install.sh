@@ -331,13 +331,15 @@ for _ in $(seq 1 30); do
 done
 su - postgres -c "pg_isready -q" || { log "Error: PostgreSQL did not become ready"; exit 1; }
 
-# ARVEDEPLOY-owned nginx include directory. The unprivileged worker may write
-# only here; the rest of /etc/nginx and all Let's Encrypt paths stay read-only.
-# This limits the blast radius of a compromised worker to its own vhosts.
+# ARVEDEPLOY-owned nginx include directory. Only root writes here: the API and
+# worker ask the root helper "arvedeploy-api nginx-site", which renders each
+# site from checked values. On an upgrade the directory changes owner together
+# with the new binaries (see "Switch to the new version" below), so a deploy
+# that runs during the update still works.
 NGINX_APP_DIR="/etc/nginx/arvedeploy.d"
 NGINX_INCLUDE="/etc/nginx/conf.d/arvedeploy-sites.conf"
 install -d -m 0755 /etc/nginx/conf.d
-install -d -m 0750 -o arvedeploy -g arvedeploy "${NGINX_APP_DIR}"
+[[ -d "${NGINX_APP_DIR}" ]] || install -d -m 0750 -o root -g arvedeploy "${NGINX_APP_DIR}"
 if ! grep -qF "include ${NGINX_APP_DIR}/*.conf;" "${NGINX_INCLUDE}" 2>/dev/null; then
   if [[ -f "${NGINX_INCLUDE}" ]]; then
     cp -a "${NGINX_INCLUDE}" "${NGINX_INCLUDE}.bak.$(date +%Y%m%d%H%M%S)"
@@ -367,10 +369,7 @@ for old_site in /etc/nginx/sites-enabled/proj_[0-9a-f]*.conf; do
 done
 shopt -u nullglob
 
-# Allow the unprivileged services to validate and reload nginx and to run the
-# constrained certbot wrapper without a shell.
-NGINX_BIN="$(command -v nginx || true)"
-SYSTEMCTL_BIN="$(command -v systemctl || true)"
+# Constrained root helpers for the unprivileged services (see sudoers below).
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-certbot" /usr/local/sbin/arvedeploy-certbot
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-runtime" /usr/local/sbin/arvedeploy-runtime
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-build" /usr/local/sbin/arvedeploy-build
@@ -383,15 +382,6 @@ BUILD_HELPER="/usr/local/sbin/arvedeploy-build"
 TOOLCHAIN_HELPER="/usr/local/sbin/arvedeploy-toolchain"
 DB_HELPER="/usr/local/sbin/arvedeploy-db"
 GITHUB_HELPER="/usr/local/sbin/arvedeploy-github"
-if [[ -n "${NGINX_BIN}" && -n "${SYSTEMCTL_BIN}" ]]; then
-  cat > /etc/sudoers.d/arvedeploy-nginx <<EOF
-arvedeploy ALL=(root) NOPASSWD: ${NGINX_BIN} -t, ${SYSTEMCTL_BIN} reload nginx, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
-EOF
-  chmod 0440 /etc/sudoers.d/arvedeploy-nginx
-  if command -v visudo >/dev/null 2>&1; then
-    visudo -cf /etc/sudoers.d/arvedeploy-nginx >/dev/null
-  fi
-fi
 
 # certbot keeps live/ and archive/ at 0700. The API and worker (user
 # arvedeploy) must see that a certificate exists to switch a site to HTTPS, so
@@ -836,10 +826,19 @@ esac
 
 systemctl daemon-reload
 systemctl enable arvedeploy-api arvedeploy-worker
+# Local ports apps may use (see the firewall file). The first update to this
+# version keeps the ones the deployed apps already rely on.
+if [[ ! -d /etc/arvedeploy/firewall.d ]]; then
+  install -d -m 0755 /etc/arvedeploy/firewall.d
+  [[ "${FRESH_INSTALL}" == true ]] || /usr/local/bin/arvedeploy loopback scan || \
+    log "Warning: could not check which local ports the apps use; see: arvedeploy loopback"
+fi
+# Allowed GitHub logins saved as plain usernames get their account ID.
+[[ "${FRESH_INSTALL}" == true ]] || /usr/local/bin/arvedeploy github-pin || true
 # App ports must only be reachable through nginx. restart (not start) so an
 # upgrade reloads changed rules.
 if systemctl enable arvedeploy-firewall >/dev/null 2>&1 && systemctl restart arvedeploy-firewall; then
-  log "App port guard active: ports 30000-39999 accept loopback traffic only"
+  log "Port guard active: ports 30000-39999 accept loopback traffic only, and apps reach only shared services on this server"
 else
   log "Warning: could not load the nftables app port guard; apps that bind 0.0.0.0 are reachable directly on ports 30000-39999. Block them in your firewall."
 fi
@@ -854,14 +853,27 @@ if [[ -n "${DOMAIN}" && "${SSL_MODE}" == "auto" ]]; then
     log "Warning: --acme-email not set; skipping Let's Encrypt issuance. Set the Let's Encrypt email in the dashboard (Settings > HTTPS) or ARVEDEPLOY_ACME_EMAIL."
   else
     log "Attempting Let's Encrypt issuance for ${DOMAIN} (requires valid DNS A/AAAA and port 80)"
-    # nginx must already serve /.well-known/acme-challenge from /var/www/certbot.
-    nginx -t && systemctl reload nginx
-    certbot certonly --webroot -w /var/www/certbot -d "${DOMAIN}" \
-      --non-interactive --agree-tos -m "${EFFECTIVE_ACME_EMAIL}" --keep-until-expiring || \
-      log "Warning: SSL issuance deferred; continuing in HTTP mode. Configure DNS and re-run certbot."
-    systemctl reload nginx || true
+    # arvedeploy-panel serves the ACME challenge, requests the certificate and
+    # switches the panel to HTTPS; on failure the panel stays as it was.
+    /usr/local/sbin/arvedeploy-panel https "${DOMAIN}" "${EFFECTIVE_ACME_EMAIL}" >/dev/null || \
+      log "Warning: no HTTPS yet, the panel stays on HTTP. Point ${DOMAIN} at this server, then run: arvedeploy panel https ${DOMAIN}"
   fi
 fi
+
+# Switch to the new version: sudo rules, nginx site ownership and services
+# together. The services may no longer run nginx or write its configuration;
+# files left by an older version become root's.
+sudoers_tmp="$(mktemp)"
+cat > "${sudoers_tmp}" <<EOF
+arvedeploy ALL=(root) NOPASSWD: /opt/arvedeploy/arvedeploy-api nginx-site, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
+EOF
+# Check before installing: a broken file would disable sudo for the services.
+visudo -cf "${sudoers_tmp}" >/dev/null
+install -m 0440 -o root -g root "${sudoers_tmp}" /etc/sudoers.d/arvedeploy-nginx
+rm -f "${sudoers_tmp}"
+chown root:arvedeploy "${NGINX_APP_DIR}"
+chmod 0750 "${NGINX_APP_DIR}"
+find "${NGINX_APP_DIR}" -mindepth 1 -maxdepth 1 -type f -exec chown root:root {} + -exec chmod 0644 {} +
 
 nginx -t
 systemctl reload nginx

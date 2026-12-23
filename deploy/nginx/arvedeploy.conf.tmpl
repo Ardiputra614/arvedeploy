@@ -7,6 +7,7 @@ server {
         root /var/www/certbot;
     }
 
+    # panel-hsts
     # Dashboard static assets
     root /opt/arvedeploy/dashboard;
     index index.html;
@@ -16,6 +17,14 @@ server {
         # shows the new dashboard right after an update (unchanged files
         # still come back as a quick 304).
         add_header Cache-Control "no-cache" always;
+        # add_header here replaces the server's own list, so repeat HSTS.
+        # panel-hsts
+        # style-src needs unsafe-inline for the terminal (xterm.js); scripts
+        # only run from this origin. The GitHub App form posts to github.com.
+        add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self' https://github.com; base-uri 'none'; frame-ancestors 'none'" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         try_files $uri $uri/ /index.html;
     }
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=ARVEDEPLOY app port guard (block direct access to app ports)
+Description=ARVEDEPLOY port guard (app ports from outside, loopback between apps)
 Documentation=https://github.com/Ardiputra614/ARVEDEPLOY
 DefaultDependencies=no
 Wants=network-pre.target

@@ -165,7 +165,7 @@ Toolchain Go/Node.js/PHP di `/opt/arvedeploy-toolchain` dipertahankan kecuali `-
   tervalidasi.
 - `/var/lib/arvedeploy/builds` ada dan hanya dapat diakses ARVEDEPLOY; setiap
   build berjalan sebagai `DynamicUser` sementara.
-- `/etc/nginx/arvedeploy.d` ada, dimiliki `arvedeploy:arvedeploy`, mode `0750`,
+- `/etc/nginx/arvedeploy.d` ada, dimiliki `root:arvedeploy`, mode `0750`,
   dan `/etc/nginx/conf.d/arvedeploy-sites.conf` meng-include
   `/etc/nginx/arvedeploy.d/*.conf`.
 - Toolchain `go` dan `npm` dapat dieksekusi dari PATH helper build

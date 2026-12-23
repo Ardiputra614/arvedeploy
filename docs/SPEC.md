@@ -36,7 +36,7 @@ Project release sebaiknya dipisahkan dari workspace terminal. Ownership tidak bo
 - Scheduler: SSL renewal check, cleanup, backup check, resource sampling.
 
 ## 4. Data model minimum
-- `users(id,email,password_hash,status,created_at)`
+- `users(id,email,password_hash,status,created_at,totp_secret,totp_enabled,totp_last_step)`
 - `roles(id,name)`
 - `memberships(user_id,role_id,scope_type,scope_id)`
 - `projects(id,name,slug,repository_id,branch,preset,status,created_at)`
@@ -56,6 +56,9 @@ Gunakan foreign key, index pada foreign key dan kolom pencarian, timestamp UTC, 
 ```text
 POST   /api/v1/auth/login
 POST   /api/v1/auth/logout
+POST   /api/v1/auth/totp/setup
+POST   /api/v1/auth/totp/enable
+POST   /api/v1/auth/totp/disable
 GET    /api/v1/me
 GET    /api/v1/projects
 POST   /api/v1/projects

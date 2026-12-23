@@ -149,7 +149,7 @@ func main() {
 		RuntimeBin:  cfg.RuntimeBin,
 		RunSudo:     cfg.RuntimeUseSudo,
 	}
-	sites := &nginx.Manager{SitesDir: cfg.NginxSitesDir, Runner: nginx.ExecRunner{Sudo: cfg.NginxUseSudo}}
+	sites := nginx.NewManager(cfg.NginxSitesDir, cfg.NginxUseSudo)
 
 	// The worker needs the same master key as the API to decrypt runtime env vars
 	// for native releases. Production config validation guarantees it is present.

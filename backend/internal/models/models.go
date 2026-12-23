@@ -83,6 +83,10 @@ type User struct {
 	GitHubID     int64     `json:"github_id,omitempty"`
 	GitHubLogin  string    `json:"github_login,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
+	// TOTPSecret is encrypted with the master key. It may be set while
+	// TOTPEnabled is still false: setup started but no code confirmed yet.
+	TOTPSecret  []byte `json:"-"`
+	TOTPEnabled bool   `json:"totp_enabled"`
 }
 
 type Membership struct {

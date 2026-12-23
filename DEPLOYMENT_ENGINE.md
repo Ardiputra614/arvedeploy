@@ -132,7 +132,7 @@ Bukti test: `backend/internal/api/rollback_test.go` (static + native sukses, rel
 - config ditulis atomik, lalu `nginx -t` + `systemctl reload nginx`;
 - jika validasi/reload gagal, file config lama dipulihkan;
 - `RemoveSiteConfig` menghapus site dengan rollback serupa;
-- `ExecRunner` mendukung `sudo -n` untuk service non-root, dengan sudoers terbatas hanya `nginx -t` dan `systemctl reload nginx` (`scripts/install.sh`);
+- service non-root mengirim permintaan ke helper root `arvedeploy-api nginx-site` lewat `sudo -n` (`backend/internal/nginx/helper.go`); helper memeriksa nilai dan menyusun konfigurasinya sendiri;
 - unit API/worker diberi `ReadWritePaths=/etc/nginx/sites-enabled`.
 
 Belum diuji pada host nginx nyata.
