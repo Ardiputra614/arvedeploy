@@ -162,20 +162,10 @@ type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) error
 }
 
-type ExecRunner struct {
-	// Sudo runs nginx/systemctl through `sudo -n` for the unprivileged
-	// arvedeploy service account (installer grants only these two commands).
-	Sudo bool
-}
+type ExecRunner struct{}
 
-func (r ExecRunner) Run(ctx context.Context, name string, args ...string) error {
-	bin := name
-	cmdArgs := args
-	if r.Sudo {
-		bin = "sudo"
-		cmdArgs = append([]string{"-n", name}, args...)
-	}
-	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
+func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s %v failed: %w: %s", name, args, err, strings.TrimSpace(string(out)))
@@ -186,12 +176,29 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) error 
 type Manager struct {
 	SitesDir string
 	Runner   CommandRunner
+	// Helper sends every change to the root helper (see helper.go) instead of
+	// writing nginx configuration in this process. Production uses it: the
+	// service account cannot write the sites directory or reload nginx.
+	Helper HelperFunc
+}
+
+// NewManager returns the manager the API and worker use. With useSudo, site
+// changes go through the root helper "arvedeploy-api nginx-site".
+func NewManager(sitesDir string, useSudo bool) *Manager {
+	m := &Manager{SitesDir: sitesDir, Runner: ExecRunner{}}
+	if useSudo {
+		m.Helper = sudoHelper
+	}
+	return m
 }
 
 // ApplySiteConfig writes config atomically, tests with nginx -t, reloads nginx, and rolls back on error.
 func (m *Manager) ApplySiteConfig(ctx context.Context, siteName string, cfg SiteConfig) error {
 	if !siteNameRegex.MatchString(siteName) {
 		return errors.New("invalid site name")
+	}
+	if m.Helper != nil {
+		return m.applyWithHelper(ctx, siteName, cfg)
 	}
 	if strings.TrimSpace(m.SitesDir) == "" {
 		return errors.New("nginx sites directory is not configured")
@@ -264,6 +271,9 @@ func (m *Manager) ApplySiteConfig(ctx context.Context, siteName string, cfg Site
 func (m *Manager) RemoveSiteConfig(ctx context.Context, siteName string) error {
 	if !siteNameRegex.MatchString(siteName) {
 		return errors.New("invalid site name")
+	}
+	if m.Helper != nil {
+		return m.removeWithHelper(ctx, siteName)
 	}
 	if strings.TrimSpace(m.SitesDir) == "" {
 		return errors.New("nginx sites directory is not configured")

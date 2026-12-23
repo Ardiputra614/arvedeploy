@@ -15,6 +15,7 @@ if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; e
 
 fail() { echo "${R}arvedeploy: $*${N}" >&2; exit 1; }
 ok() { echo "${G}✓${N} $*"; }
+warn() { echo "${Y}!${N} $*" >&2; }
 
 need_root() {
   [[ "$(id -u)" -eq 0 || -n "${ARVEDEPLOY_ENV_FILE:-}" ]] && return 0
@@ -100,6 +101,8 @@ ${B}arvedeploy${N} - ARVEDEPLOY server commands
 ${B}Panel${N}
   arvedeploy info                           panel address, domain and owner email
   arvedeploy password [EMAIL]               new owner password (Enter generates one)
+  arvedeploy 2fa-off [EMAIL]                turn off two-step login (lost authenticator)
+  arvedeploy panel https DOMAIN|off         panel over HTTPS only (Let's Encrypt)
   arvedeploy panel port PORT|random         panel on its own port with a secret entry path
   arvedeploy panel classic                  panel on port 80 (no entry path)
   arvedeploy panel reset-entry              new entry path; old links stop working
@@ -114,6 +117,7 @@ ${B}Server${N}
   arvedeploy status                         services, health and version
   arvedeploy logs [api|worker|nginx|install] [-f]
   arvedeploy domain apps DOMAIN|sslip|off   automatic <project>.DOMAIN addresses
+  arvedeploy loopback [allow|deny PORT]     local ports apps may connect to on this server
   arvedeploy toolchain                      installed Go / Node.js / PHP / MariaDB
   arvedeploy toolchain install NAME         install go, node, php or mariadb
   arvedeploy backup                         encrypted backup (asks for a passphrase)
@@ -171,10 +175,89 @@ cmd_panel() {
       if [[ "$2" == random ]]; then "${PANEL}" enable random; else "${PANEL}" enable "$2"; fi
       ;;
     classic) "${PANEL}" disable ;;
+    https)
+      [[ -n "${2:-}" ]] || fail "usage: arvedeploy panel https DOMAIN|off [EMAIL]"
+      "${PANEL}" https "$2" ${3:+"$3"}
+      ;;
     reset-entry) "${PANEL}" reset-entry ;;
     ""|info) "${PANEL}" info ;;
-    *) fail "usage: arvedeploy panel port PORT|random | classic | reset-entry" ;;
+    *) fail "usage: arvedeploy panel port PORT|random | https DOMAIN|off | classic | reset-entry" ;;
   esac
+}
+
+# Loopback ports apps may use besides the built-in ones; see
+# deploy/firewall/arvedeploy.nft.
+LOOPBACK_BUILTIN="53 80 443 3306 5432 6379"
+LOOPBACK_FILE="${ETC_DIR}/firewall.d/loopback-ports.nft"
+
+loopback_extra() {
+  [[ -r "${LOOPBACK_FILE}" ]] || return 0
+  sed -n 's/^add element inet arvedeploy app_loopback_tcp { \([0-9]*\) }$/\1/p' "${LOOPBACK_FILE}" | sort -nu
+}
+
+loopback_write() { # ports on stdin
+  local tmp port
+  install -d -m 0755 "$(dirname "${LOOPBACK_FILE}")"
+  # The firewall loads *.nft only, so an unfinished file is never read.
+  tmp="$(mktemp "${LOOPBACK_FILE%/*}/.ports.XXXXXX")"
+  echo "# Managed by: arvedeploy loopback allow|deny PORT" > "${tmp}"
+  while read -r port; do
+    [[ -z "${port}" ]] || echo "add element inet arvedeploy app_loopback_tcp { ${port} }" >> "${tmp}"
+  done
+  chmod 0644 "${tmp}"
+  mv "${tmp}" "${LOOPBACK_FILE}"
+}
+
+loopback_port_ok() { # PORT
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )) || return 1
+  # Never the panel API, SSH or another project's app.
+  (( $1 != 22 && $1 != 8080 && ($1 < 30000 || $1 > 39999) ))
+}
+
+# Ports the deployed apps are set up to use on this server (127.0.0.1:PORT or
+# SOMETHING_PORT=PORT in their environment) and that something listens on now.
+# The installer runs this once, when the restriction is new, so that an app
+# relying on a local service keeps working after the update.
+loopback_scan() {
+  local releases="${ARVEDEPLOY_CLI_RELEASES_DIR:-/var/lib/arvedeploy/releases}" port listening
+  listening=" $(ss -ltnH 2>/dev/null | awk '{sub(/.*:/, "", $4); print $4}' | sort -u | tr '\n' ' ')"
+  { grep -hsoE '(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}|^[A-Za-z0-9_]+_PORT="?[0-9]{1,5}"?$' \
+      "${releases}"/*/runtime/*.env || true; } | tr -d '"' | sed 's/.*[:=]//' | sort -nu \
+    | while read -r port; do
+        case " ${LOOPBACK_BUILTIN} " in *" ${port} "*) continue ;; esac
+        loopback_port_ok "${port}" || continue
+        case "${listening}" in *" ${port} "*) echo "${port}" ;; esac
+      done
+}
+
+cmd_loopback() {
+  local ports
+  case "${1:-}" in
+    "")
+      echo "Built in : ${LOOPBACK_BUILTIN}"
+      ports="$(loopback_extra | paste -sd' ' -)"
+      echo "Added    : ${ports:-(none)}"
+      echo "Apps can always reach their own ports. Everything else on this server refuses them."
+      return
+      ;;
+    scan)
+      ports="$(loopback_scan)"
+      { loopback_extra; echo "${ports}"; } | sort -nu | loopback_write
+      [[ -z "${ports}" ]] || ok "Apps on this server use local port(s) $(paste -sd' ' - <<<"${ports}"); kept open for them"
+      return
+      ;;
+    allow)
+      loopback_port_ok "${2:-}" || fail "port must be 1-65535, not 22, 8080 or 30000-39999"
+      { loopback_extra; echo "$2"; } | sort -nu | loopback_write
+      ;;
+    deny)
+      [[ "${2:-}" =~ ^[0-9]+$ ]] || fail "usage: arvedeploy loopback deny PORT"
+      loopback_extra | { grep -vx "$2" || true; } | loopback_write
+      ;;
+    *) fail "usage: arvedeploy loopback [allow PORT|deny PORT]" ;;
+  esac
+  [[ -n "${NO_RESTART}" ]] || systemctl restart arvedeploy-firewall
+  ok "Added loopback ports: $(loopback_extra | paste -sd' ' - | grep . || echo none)"
 }
 
 valid_hostname() {
@@ -280,6 +363,32 @@ cmd_uninstall() {
   bash "${script}" ${purge} < /dev/tty
 }
 
+# Turns each plain username in a comma separated list into username:ID. A
+# GitHub username can be given up and taken by someone else; the ID cannot.
+pin_github_logins() { # LIST
+  local entry id out="" api="${ARVEDEPLOY_GITHUB_API_URL:-https://api.github.com}"
+  local -a entries
+  IFS=, read -r -a entries <<<"$1"
+  for entry in "${entries[@]}"; do
+    if [[ "${entry}" =~ ^[A-Za-z0-9-]+$ ]]; then
+      id="$(curl -fsS -m 10 -H 'User-Agent: ARVEDEPLOY' "${api}/users/${entry}" 2>/dev/null \
+        | tr ',' '\n' | sed -n 's/^[[:space:]{]*"id"[[:space:]]*:[[:space:]]*\([0-9]\{1,18\}\)[[:space:]]*$/\1/p' | head -n1 || true)"
+      if [[ -n "${id}" ]]; then entry="${entry}:${id}"; else warn "could not look up the GitHub ID of ${entry}; it is matched by name"; fi
+    fi
+    out="${out:+${out},}${entry}"
+  done
+  printf '%s' "${out}"
+}
+
+# Used by the installer: pin names saved by an older version.
+cmd_github_pin() {
+  local current pinned
+  current="$(env_get ARVEDEPLOY_GITHUB_ALLOWED_LOGINS | tr -d ' @')"
+  [[ -n "${current}" ]] || return 0
+  pinned="$(pin_github_logins "${current}")"
+  [[ "${pinned}" == "${current}" ]] || env_set ARVEDEPLOY_GITHUB_ALLOWED_LOGINS "${pinned}"
+}
+
 # GitHub App: login (redirect, or device flow without a client secret), access to
 # repositories and push webhooks.
 cmd_connect_github() {
@@ -339,7 +448,8 @@ EOF
   fi
   [[ -n "${allow}" ]] || allow="$(ask "GitHub usernames allowed to log in (comma separated)")"
   allow="$(printf '%s' "${allow}" | tr -d ' @')"
-  [[ "${allow}" =~ ^[A-Za-z0-9-]+(,[A-Za-z0-9-]+)*$ ]] || fail "allowed usernames: letters, digits and dashes, comma separated"
+  [[ "${allow}" =~ ^[A-Za-z0-9-]+(:[0-9]+)?(,[A-Za-z0-9-]+(:[0-9]+)?)*$ ]] || fail "allowed usernames: letters, digits and dashes, comma separated"
+  allow="$(pin_github_logins "${allow}")"
 
   install -d -m 0750 -o root -g arvedeploy "${ETC_DIR}" 2>/dev/null || true
   local key_dest="${ETC_DIR}/github-app.pem"
@@ -404,7 +514,10 @@ main() {
   case "${cmd}" in
     info) "${PANEL}" info ;;
     password) "${PANEL}" password "$@" ;;
+    2fa-off) "${PANEL}" 2fa-off "$@" ;;
     panel) cmd_panel "$@" ;;
+    loopback) cmd_loopback "$@" ;;
+    github-pin) cmd_github_pin ;;
     status) cmd_status ;;
     logs) cmd_logs "$@" ;;
     domain) cmd_domain "$@" ;;

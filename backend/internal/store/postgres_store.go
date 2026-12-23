@@ -56,20 +56,20 @@ func (s *PostgresStore) Close() {
 
 // Users & RBAC
 func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
-	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at FROM users WHERE email = $1`
+	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at, totp_secret, totp_enabled FROM users WHERE email = $1`
 	row := s.pool.QueryRow(ctx, q, email)
 	return scanUser(row)
 }
 
 func (s *PostgresStore) GetUserByID(ctx context.Context, id string) (*models.User, error) {
-	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at FROM users WHERE id = $1`
+	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at, totp_secret, totp_enabled FROM users WHERE id = $1`
 	row := s.pool.QueryRow(ctx, q, id)
 	return scanUser(row)
 }
 
 func scanUser(row pgx.Row) (*models.User, error) {
 	var u models.User
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Status, &u.GitHubID, &u.GitHubLogin, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Status, &u.GitHubID, &u.GitHubLogin, &u.CreatedAt, &u.TOTPSecret, &u.TOTPEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

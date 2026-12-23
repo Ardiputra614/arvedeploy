@@ -21,14 +21,15 @@ LimitNOFILE=65535
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-# The worker only writes ARVEDEPLOY-owned nginx site files. The dashboard vhost
-# and every other nginx/Let's Encrypt path stay read-only; certbot writes
-# certificates as root through the constrained arvedeploy-certbot wrapper.
+# /etc/nginx/arvedeploy.d belongs to root. It is listed for the root helper
+# "arvedeploy-api nginx-site", which runs in this unit's view through sudo; the
+# service user cannot write it. certbot writes certificates as root through the
+# constrained arvedeploy-certbot wrapper.
 ReadWritePaths=/var/lib/arvedeploy /var/log/arvedeploy /run/arvedeploy /etc/nginx/arvedeploy.d
 # Per-app caches created by the runtime helper (root-owned; the service user
 # cannot write here itself).
 ReadWritePaths=-/var/cache/arvedeploy
-# "sudo nginx -t" runs inside this unit's read-only view and must open nginx's
+# The helper's "nginx -t" runs inside this unit's read-only view and must open nginx's
 # pid file, logs and temp paths; the unprivileged service user still cannot
 # write them (they are root-owned).
 ReadWritePaths=-/run/nginx.pid -/var/log/nginx -/var/lib/nginx

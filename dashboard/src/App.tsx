@@ -30,6 +30,7 @@ import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import ProjectDatabase from './ProjectDatabase';
 import HttpsSettingsCard from './HttpsSettings';
+import TwoStepLogin from './TwoStepLogin';
 import DeleteProject from './DeleteProject';
 import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, shortSHA, stepLabel, triggerLabel } from './DeployProgress';
 // The terminal (xterm.js) is loaded only when its tab is opened.
@@ -1081,7 +1082,7 @@ export default function App() {
 
         {page === 'settings' && (
           <>
-            <div className="page-head"><div><h1>Pengaturan</h1><p>GitHub, HTTPS, dan server.</p></div></div>
+            <div className="page-head"><div><h1>Pengaturan</h1><p>GitHub, HTTPS, login, dan server.</p></div></div>
             <GitHubSettings
               app={ghApp}
               legacy={ghLegacy}
@@ -1089,6 +1090,7 @@ export default function App() {
               confirm={confirm}
             />
             <HttpsSettingsCard settings={httpsSettings} onSaved={setHttpsSettings} />
+            <TwoStepLogin user={user} onChanged={(on) => setUser({ ...user, totp_enabled: on })} />
             <div className="card">
               <h3>Server</h3>
               <dl className="facts">

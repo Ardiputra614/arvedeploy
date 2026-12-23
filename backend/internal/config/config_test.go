@@ -230,7 +230,7 @@ func TestPublicURLAppsDomainAndAllowedLogins(t *testing.T) {
 	if good.BaseURL() != "https://panel.example.com" {
 		t.Fatalf("BaseURL = %s", good.BaseURL())
 	}
-	if !good.GitHubLoginAllowed("octo") || !good.GitHubLoginAllowed("HUBOT") || good.GitHubLoginAllowed("mallory") {
+	if !good.GitHubLoginAllowed("octo", 1) || !good.GitHubLoginAllowed("HUBOT", 2) || good.GitHubLoginAllowed("mallory", 3) {
 		t.Fatal("GitHubLoginAllowed mismatch")
 	}
 }
@@ -248,6 +248,18 @@ func TestValidatePublicURL(t *testing.T) {
 		cfg.PublicURL = bad
 		if err := cfg.Validate(); err == nil {
 			t.Fatalf("%s: expected error", bad)
+		}
+	}
+}
+
+func TestGitHubLoginAllowedByID(t *testing.T) {
+	c := &Config{GitHubAllowedLogins: []string{"octo:583231", "bad:", "worse:x"}}
+	if !c.GitHubLoginAllowed("octo", 583231) || !c.GitHubLoginAllowed("renamed", 583231) {
+		t.Fatal("the pinned account must be allowed, also after a rename")
+	}
+	for _, login := range []string{"octo", "bad", "worse", ""} {
+		if c.GitHubLoginAllowed(login, 99) || c.GitHubLoginAllowed(login, 0) {
+			t.Fatalf("%q with another ID must be refused", login)
 		}
 	}
 }

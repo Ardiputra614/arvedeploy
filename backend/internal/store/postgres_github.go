@@ -19,7 +19,7 @@ func (s *PostgresStore) GetUserByGitHubID(ctx context.Context, githubID int64) (
 	if githubID == 0 {
 		return nil, ErrNotFound
 	}
-	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at FROM users WHERE github_id = $1`
+	const q = `SELECT id, email, password_hash, status, COALESCE(github_id, 0), github_login, created_at, totp_secret, totp_enabled FROM users WHERE github_id = $1`
 	return scanUser(s.pool.QueryRow(ctx, q, githubID))
 }
 

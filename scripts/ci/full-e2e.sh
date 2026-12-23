@@ -385,6 +385,15 @@ kill "${OPEN_APP_PID}" 2>/dev/null || true
 ip link del e2e-host 2>/dev/null || true
 ip netns del e2eclient 2>/dev/null || true
 
+log "apps cannot reach the panel API or change nginx"
+as_app() { systemd-run --quiet --wait --pipe --collect --property=DynamicUser=yes -- "$@"; }
+as_app curl -sS -m 5 -o /dev/null http://127.0.0.1:8080/healthz 2>/dev/null && fail "an app can reach the panel API on loopback"
+curl -fsS -m 5 "${API}/healthz" >/dev/null || fail "the host itself must still reach the API"
+as_app curl -sS -m 5 -o /dev/null -H "Host: ${WEB_HOST}" http://127.0.0.1/ || fail "an app must still reach nginx"
+[[ "$(stat -c '%U %a' /etc/nginx/arvedeploy.d)" == "root 750" ]] || fail "arvedeploy.d must belong to root"
+[[ -z "$(find /etc/nginx/arvedeploy.d -type f ! -user root)" ]] || fail "a site is not owned by root"
+runuser -u arvedeploy -- sudo -n nginx -t >/dev/null 2>&1 && fail "the service user must not run nginx"
+
 log "panel: own port behind a random entry path; port 80 does not show it"
 PANEL_PORT="$(sed -n 's/^PANEL_PORT=//p' /etc/arvedeploy/panel.env)"
 PANEL_ENTRY="$(sed -n 's/^PANEL_ENTRY=//p' /etc/arvedeploy/panel.env)"

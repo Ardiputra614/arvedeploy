@@ -103,6 +103,14 @@ func (rl *RateLimiter) Allow(key string) bool {
 	return true
 }
 
+// Reset forgets key, for limits that count failures only: every attempt is
+// counted first (so parallel ones cannot slip past) and a success clears it.
+func (rl *RateLimiter) Reset(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	delete(rl.buckets, key)
+}
+
 // makeRoom keeps the in-memory bucket map bounded. It removes expired buckets
 // first, then evicts the bucket closest to expiry so a flood of unique keys
 // cannot grow memory without limit.
@@ -132,6 +140,9 @@ func (rl *RateLimiter) makeRoom(now time.Time) {
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// API answers are data, never a page. nginx serves the dashboard with
+		// its own policy (deploy/nginx/arvedeploy.conf.tmpl).
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		next.ServeHTTP(w, r)

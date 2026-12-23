@@ -81,7 +81,9 @@ ARVEDEPLOY_GITHUB_CLIENT_ID=Iv23liXXXXXXXXXXXX
 ARVEDEPLOY_GITHUB_CLIENT_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 # Username GitHub yang boleh membuat akun lewat login GitHub (dipisah koma).
 # Akun baru mendapat peran owner. Akun lain ditolak.
-ARVEDEPLOY_GITHUB_ALLOWED_LOGINS=username-github-anda
+# Tulis username:ID; ID ada di https://api.github.com/users/<username>.
+# "arvedeploy connect github" dan "arvedeploy update" mengisi ID-nya otomatis.
+ARVEDEPLOY_GITHUB_ALLOWED_LOGINS=username-github-anda:12345678
 ```
 
 Catatan:
@@ -90,6 +92,8 @@ Catatan:
 - Tanpa `ARVEDEPLOY_GITHUB_CLIENT_SECRET`, hanya login kode perangkat yang aktif.
 - `ARVEDEPLOY_PUBLIC_URL` adalah alamat panel tanpa kode masuk (`https://panel.example.com` atau `http://IP:PORT`) dan harus sama persis dengan awal Callback URL. Boleh dikosongkan bila `ARVEDEPLOY_CANONICAL_DOMAIN` sudah benar (default `https://<canonical domain>`).
 - Akun dicocokkan dengan **ID numerik GitHub**, bukan username atau email. Mengganti username GitHub tidak memutus akses, dan email tidak pernah dipakai untuk menggabungkan akun.
+
+- Setelah `arvedeploy panel https DOMAIN`, login dan webhook dengan alamat `http://` lama tetap jalan. Supaya semuanya lewat https, ganti Homepage, Callback, Setup, dan Webhook URL di pengaturan GitHub App menjadi `https://DOMAIN:PORT/...`, ubah `ARVEDEPLOY_PUBLIC_URL` ke `https://DOMAIN:PORT`, lalu restart layanan.
 
 Lalu restart layanan:
 

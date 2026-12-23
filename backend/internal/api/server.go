@@ -41,13 +41,18 @@ type Server struct {
 	Store      store.Store
 	Sessions   *SessionManager
 	LoginLimit *RateLimiter
-	HookLimit  *RateLimiter
-	Metrics    admission.MetricsProvider
-	Logger     *slog.Logger
-	MasterKey  []byte
-	Runtime    *runtime.Manager
-	Switcher   TrafficSwitcher
-	CertIssuer CertIssuer
+	// PasswordFails and CodeFails count failed logins per account, whatever
+	// address they come from. Only someone who already knows the password can
+	// add to CodeFails.
+	PasswordFails *RateLimiter
+	CodeFails     *RateLimiter
+	HookLimit     *RateLimiter
+	Metrics       admission.MetricsProvider
+	Logger        *slog.Logger
+	MasterKey     []byte
+	Runtime       *runtime.Manager
+	Switcher      TrafficSwitcher
+	CertIssuer    CertIssuer
 	// Toolchains reports and installs Go/Node.js/PHP; nil disables the API.
 	Toolchains *toolchain.Manager
 	GitHub     *github.Client
@@ -197,17 +202,19 @@ func NewServer(cfg *config.Config, st store.Store, metrics admission.MetricsProv
 		login = &github.Login{ClientID: cfg.GitHubClientID, ClientSecret: cfg.GitHubClientSecret}
 	}
 	return &Server{
-		Cfg:         cfg,
-		Store:       st,
-		Sessions:    NewSessionManager(st),
-		LoginLimit:  NewRateLimiter(20, time.Minute),
-		HookLimit:   NewRateLimiter(120, time.Minute),
-		DeviceLimit: NewRateLimiter(60, time.Minute),
-		GitHubApp:   app,
-		GitHubLogin: login,
-		Metrics:     metrics,
-		Logger:      logger,
-		MasterKey:   key,
+		Cfg:           cfg,
+		Store:         st,
+		Sessions:      NewSessionManager(st),
+		LoginLimit:    NewRateLimiter(20, time.Minute),
+		PasswordFails: NewRateLimiter(30, 15*time.Minute),
+		CodeFails:     NewRateLimiter(5, 15*time.Minute),
+		HookLimit:     NewRateLimiter(120, time.Minute),
+		DeviceLimit:   NewRateLimiter(60, time.Minute),
+		GitHubApp:     app,
+		GitHubLogin:   login,
+		Metrics:       metrics,
+		Logger:        logger,
+		MasterKey:     key,
 		Runtime: &runtime.Manager{
 			ReleasesDir: cfg.ReleasesDir,
 			Mode:        cfg.RuntimeMode,
@@ -225,6 +232,9 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleLogout))
 	mux.HandleFunc("GET /api/v1/me", s.requireAuth(s.handleMe))
+	mux.HandleFunc("POST /api/v1/auth/totp/setup", s.requireAuth(s.handleTOTPSetup))
+	mux.HandleFunc("POST /api/v1/auth/totp/enable", s.requireAuth(s.handleTOTPEnable))
+	mux.HandleFunc("POST /api/v1/auth/totp/disable", s.requireAuth(s.handleTOTPDisable))
 	mux.HandleFunc("GET /api/v1/auth/providers", s.handleAuthProviders)
 	mux.HandleFunc("GET /api/v1/auth/github/login", s.handleGitHubWebLogin)
 	mux.HandleFunc("GET /api/v1/auth/github/callback", s.handleGitHubWebCallback)
@@ -324,23 +334,43 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if err := decodeJSON(r, &req, 4096); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request payload")
 		return
 	}
 	email := strings.TrimSpace(req.Email)
+	accountKey := strings.ToLower(email)
+	if !s.PasswordFails.Allow(accountKey) {
+		writeError(w, http.StatusTooManyRequests, "too many failed logins for this account; try again in 15 minutes")
+		return
+	}
 	user, err := s.Store.GetUserByEmail(r.Context(), email)
-	if err != nil || !crypto.VerifyPassword(req.Password, user.PasswordHash) || user.Status != "active" {
-		audID, _ := crypto.RandomHex(8)
-		_ = s.Store.RecordAudit(r.Context(), &models.AuditLog{
-			ID: "aud_" + audID, ActorID: "-", Action: "auth.login_failed",
-			ResourceType: "user", ResourceID: email, MetadataJSON: "{}", CreatedAt: time.Now().UTC(),
-		})
+	if err != nil {
+		user = &models.User{}
+	}
+	if !verifyLoginPassword(req.Password, user.PasswordHash) || user.Status != "active" {
+		s.auditLoginFailed(r, email, "password")
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	csrf, err := s.startSession(w, r, user, "password")
+	s.PasswordFails.Reset(accountKey)
+	method := "password"
+	if user.TOTPEnabled {
+		if strings.TrimSpace(req.Code) == "" {
+			// The dashboard shows the code field on this exact message.
+			writeError(w, http.StatusUnauthorized, errTOTPRequired)
+			return
+		}
+		if status, msg := s.checkTOTP(r, user, req.Code); status != 0 {
+			s.auditLoginFailed(r, email, "totp")
+			writeError(w, status, msg)
+			return
+		}
+		method = "password_totp"
+	}
+	csrf, err := s.startSession(w, r, user, method)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create session")
 		return

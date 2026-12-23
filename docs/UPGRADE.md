@@ -53,6 +53,14 @@ Pada update dari versi lama:
 - Setelah memindahkan panel ke port lain, perbarui URL webhook (dan callback)
   di pengaturan GitHub App ke alamat baru (`arvedeploy info`).
 
+Pada update pertama ke versi dengan pembatasan localhost (Desember 2026):
+
+- Aplikasi tidak lagi bisa membuka sembarang port di `127.0.0.1`. Installer
+  membaca Environment aplikasi yang terpasang dan tetap membuka port layanan
+  lokal yang dipakai dan sedang berjalan. Cek dengan `arvedeploy loopback`.
+- Bila sebuah aplikasi mendapat "connection refused" ke layanan lokal lain:
+  `arvedeploy loopback allow PORT`.
+
 ## 3. Cek dulu tanpa mengubah server
 
 ```bash
