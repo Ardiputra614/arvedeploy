@@ -28,6 +28,7 @@ import LoginPage from './LoginPage';
 import NewProject from './NewProject';
 import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
+import Databases from './Databases';
 import ProjectDatabase from './ProjectDatabase';
 import HttpsSettingsCard from './HttpsSettings';
 import TwoStepLogin from './TwoStepLogin';
@@ -36,7 +37,7 @@ import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, shortSHA, st
 // The terminal (xterm.js) is loaded only when its tab is opened.
 const ProjectTerminal = lazy(() => import('./Terminal'));
 
-type Page = 'projects' | 'project' | 'monitoring' | 'toolchains' | 'settings';
+type Page = 'projects' | 'project' | 'monitoring' | 'databases' | 'toolchains' | 'settings';
 type Tab = 'overview' | 'deployments' | 'logs' | 'applogs' | 'domains' | 'environment' | 'files' | 'terminal';
 
 const TABS: { id: Tab; label: string; native?: boolean; owner?: boolean }[] = [
@@ -114,7 +115,7 @@ interface IssuingTLS {
 }
 
 const PAGE_TITLE: Record<string, string> = {
-  projects: 'Project', monitoring: 'Monitoring', toolchains: 'Toolchain', settings: 'Pengaturan',
+  projects: 'Project', monitoring: 'Monitoring', databases: 'Database', toolchains: 'Toolchain', settings: 'Pengaturan',
 };
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -585,6 +586,9 @@ export default function App() {
         ))}
         <div className="nav-group">Server</div>
         <button className={`side-link ${page === 'monitoring' ? 'active' : ''}`} onClick={() => go('monitoring')}>Monitoring</button>
+        {isServerOwner && (
+          <button className={`side-link ${page === 'databases' ? 'active' : ''}`} onClick={() => go('databases')}>Database</button>
+        )}
         <button className={`side-link ${page === 'toolchains' ? 'active' : ''}`} onClick={() => go('toolchains')}>Toolchain</button>
         <button className={`side-link ${page === 'settings' ? 'active' : ''}`} onClick={() => go('settings')}>Pengaturan</button>
         <div className="sidebar-foot">
@@ -1072,6 +1076,8 @@ export default function App() {
             ) : <div className="card"><p className="muted" style={{ margin: 0 }}>Metrik tidak tersedia untuk akun ini.</p></div>}
           </>
         )}
+
+        {page === 'databases' && isServerOwner && <Databases onOpenProject={(id) => openProject(id, 'environment')} />}
 
         {page === 'toolchains' && (
           <>

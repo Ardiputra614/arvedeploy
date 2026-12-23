@@ -5,6 +5,14 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): menu Database
+- **Menu Database** (khusus pemilik server): semua database yang dipakai
+  project, dibaca dari Environment (`DB_*`, `DB_DSN`, `DATABASE_URL`,
+  `DB_URL`), dengan jenis, lokasi (server ini atau luar seperti Aiven),
+  ukuran, dan status koneksi. Hanya membaca; password tidak pernah dikirim
+  ke browser. Dependensi baru: `github.com/go-sql-driver/mysql`. Perlu
+  `sudo arvedeploy update`.
+
 ### Changed (2026-12)
 - **Database hanya dibuat bila dipilih.** Saat membuat proyek ada pilihan
   Database (Tidak ada / MariaDB / PostgreSQL), dan bisa juga dibuat nanti

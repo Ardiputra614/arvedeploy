@@ -26,6 +26,7 @@ ARVEDEPLOY adalah panel deployment self-hosted untuk VPS, seperti Vercel versi r
 - **Zero-downtime untuk semua jenis.** Go, Next.js, Laravel, dan WordPress: release baru dinyalakan di port baru, health check, traffic dipindah, release lama dihentikan setelah request berjalan selesai. Static: link release diganti atomik.
 - **Toolchain otomatis.** Go, Node.js, dan PHP (FrankenPHP + Composer) dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. Tiap proyek bisa memakai versi Go/Node/PHP sendiri (dari `go.mod`, `.nvmrc`, `package.json`, atau Pengaturan build), diunduh dan dicek checksum resmi saat dibutuhkan. MariaDB dipasang hanya bila kamu memilihnya di menu Toolchain. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
 - **Database per project, bila dipilih.** MariaDB (variabel `DB_*`) atau PostgreSQL (variabel `DATABASE_URL`), dipilih saat membuat proyek atau di Environment → **Database project**. Tiap proyek punya user database sendiri yang tidak bisa membuka database proyek lain.
+- **Menu Database (pemilik server).** Melihat database yang dipakai tiap proyek, di server ini maupun di luar (mis. Aiven), beserta ukuran dan status koneksinya. Hanya membaca.
 - Docker dan runtime lain belum didukung.
 
 ---
@@ -232,6 +233,14 @@ systemctl list-units 'arvedeploy-app-*'      # proses aplikasi
 ```
 
 Log aplikasi juga ada di `/var/lib/arvedeploy/releases/<project>/logs/`.
+
+### Melihat database
+
+Menu **Database** menghubungi tiap database dengan user dan password yang ada di
+Environment proyeknya, lalu menampilkan ukuran dan statusnya. Database di luar
+server dikenali dari alamatnya. Perubahan di Environment baru dipakai aplikasi
+setelah deploy atau Restart. Halaman ini tidak membackup database; untuk itu
+lihat bagian di bawah (database di server lain tidak ikut).
 
 ### Backup dan restore
 
