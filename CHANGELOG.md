@@ -5,6 +5,10 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): kartu database tampil ganda
+- Kartu **Database project** tidak lagi menumpuk di tab Environment.
+  Perlu `sudo arvedeploy update`.
+
 ### Added (2026-12): backup harian ke Google Drive
 - `arvedeploy backup drive connect|now|status|off`: backup terenkripsi
   diunggah otomatis tiap hari (izin `drive.file`, disimpan 30 hari). Perlu
