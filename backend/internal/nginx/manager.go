@@ -29,7 +29,8 @@ type SiteConfig struct {
 	SSLCertPath string
 	SSLKeyPath  string
 	// Maintenance answers every request with a 503 page, except payment and
-	// webhook callbacks of native apps (see callbackPathPattern).
+	// webhook callbacks of native apps (see callbackPathPattern). Native apps
+	// also get the "down" page (pages.go) whenever nginx cannot reach them.
 	Maintenance bool
 }
 
@@ -37,10 +38,6 @@ type SiteConfig struct {
 // callback or notify (/api/tripay/notify, /api/v1/webhooks/midtrans). They
 // still reach the app during maintenance so no payment result is lost.
 const callbackPathPattern = `(?:/)(?:webhooks?|callback|notify)(?:/|$)`
-
-// maintenancePage is a single-quoted nginx string: it must not contain ' or $
-// or a backslash, and must stay below nginx's 4096-byte parameter limit.
-const maintenancePage = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sedang dalam pemeliharaan</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f5f7f8;color:#1c2b33;text-align:center;padding:24px;box-sizing:border-box}h1{font-size:1.5rem;margin:0 0 12px}p{margin:0;line-height:1.6;color:#52666f}@media (prefers-color-scheme:dark){body{background:#11181c;color:#e8eef0}p{color:#9fb0b7}}</style></head><body><main><h1>Sedang dalam pemeliharaan</h1><p>Kami sedang memperbarui layanan ini.<br>Silakan coba lagi beberapa saat lagi.</p></main></body></html>`
 
 const siteTemplateText = `{{define "proxy"}}
         proxy_pass {{.UpstreamURL}};
@@ -53,7 +50,35 @@ const siteTemplateText = `{{define "proxy"}}
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;{{end -}}
+        proxy_send_timeout 3600s;
+        # App unreachable (stopped, restarting, crashed, still starting): show
+        # the ARVEDEPLOY page. Only errors nginx makes itself; error pages the
+        # app sends (a 500, a JSON 503) reach the visitor unchanged.
+        error_page 502 503 504 =503 /__arvedeploy/down;{{end -}}
+{{define "page"}}
+        internal;
+        types { }
+        default_type {{.Type}};
+        charset utf-8;
+        add_header Retry-After {{.Retry}} always;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options SAMEORIGIN always;
+{{- if .TLS}}
+        add_header Strict-Transport-Security "max-age=31536000" always;
+{{- end}}{{end -}}
+{{define "pages"}}
+    location = /__arvedeploy/{{.Name}} {
+{{- template "page" (pageArgs "text/html" .Retry .TLS)}}
+        if ($http_accept ~* "application/json") {
+            rewrite ^ /__arvedeploy/{{.Name}}.json last;
+        }
+        return 503 '{{.HTML}}';
+    }
+    location = /__arvedeploy/{{.Name}}.json {
+{{- template "page" (pageArgs "application/json" .Retry .TLS)}}
+        return 503 '{{.JSON}}';
+    }{{end -}}
 # Managed by ARVEDEPLOY. Do not edit by hand.
 server {
     listen 80;
@@ -80,8 +105,12 @@ server {
 
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options SAMEORIGIN always;
+{{- if not .IsStatic}}
+{{- template "pages" (downPages .)}}
+{{- end}}
 
 {{- if .Maintenance}}
+{{- template "pages" (maintenancePages .)}}
 {{- if not .IsStatic}}
     client_max_body_size 64m;
     # Payment and webhook callbacks still reach the app.
@@ -90,17 +119,8 @@ server {
     }
 {{- end}}
     location / {
-        types { }
-        default_type text/html;
-        charset utf-8;
-        add_header Retry-After 3600 always;
-        add_header Cache-Control no-store always;
-        add_header X-Content-Type-Options nosniff always;
-        add_header X-Frame-Options SAMEORIGIN always;
-{{- if .EnableTLS}}
-        add_header Strict-Transport-Security "max-age=31536000" always;
-{{- end}}
-        return 503 '{{maintenancePage}}';
+        error_page 503 /__arvedeploy/maintenance;
+        return 503;
     }
 {{- else if .IsStatic}}
     root {{.StaticRoot}};
@@ -118,9 +138,23 @@ server {
 }
 `
 
+// pageSet is one ARVEDEPLOY page (HTML and JSON) served from nginx itself.
+type pageSet struct {
+	Name, Retry, HTML, JSON string
+	TLS                     bool
+}
+
 var siteTmpl = template.Must(template.New("nginx_site").Funcs(template.FuncMap{
 	"callbackPattern": func() string { return callbackPathPattern },
-	"maintenancePage": func() string { return maintenancePage },
+	"downPages": func(c SiteConfig) pageSet {
+		return pageSet{Name: "down", Retry: downRetrySeconds, HTML: downPage(c.Hostname), JSON: downJSON, TLS: c.EnableTLS}
+	},
+	"maintenancePages": func(c SiteConfig) pageSet {
+		return pageSet{Name: "maintenance", Retry: maintenanceRetrySeconds, HTML: maintenancePage(c.Hostname), JSON: maintenanceJSON, TLS: c.EnableTLS}
+	},
+	"pageArgs": func(typ, retry string, tls bool) map[string]any {
+		return map[string]any{"Type": typ, "Retry": retry, "TLS": tls}
+	},
 }).Parse(siteTemplateText))
 
 func ValidateHostname(hostname string) error {

@@ -5,6 +5,17 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): halaman otomatis saat aplikasi down
+- **Halaman "sebentar lagi kembali"**: bila Nginx tidak bisa menghubungi
+  aplikasi native (502/503/504 dari Nginx sendiri), pengunjung melihat
+  halaman bergambar (SVG inline, terang/gelap, coba lagi otomatis) dengan
+  HTTP 503, `Retry-After: 30`, dan `Cache-Control: no-store`. Klien yang
+  meminta JSON mendapat JSON. Error yang dikirim aplikasi sendiri tidak
+  diganti (`proxy_intercept_errors` tetap mati) agar API tidak rusak.
+- **Halaman maintenance** memakai tampilan bergambar yang sama dan memuat
+  ulang sendiri setiap menit.
+- Aktif per project pada deploy berikutnya setelah `sudo arvedeploy update`.
+
 ### Added (2026-12): menu Database
 - **Menu Database** (khusus pemilik server): semua database yang dipakai
   project, dibaca dari Environment (`DB_*`, `DB_DSN`, `DATABASE_URL`,

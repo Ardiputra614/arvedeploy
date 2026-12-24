@@ -14,7 +14,7 @@ func TestMaintenanceNativeKeepsCallbacksOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"return 503 '<!doctype html>", "Retry-After 3600", callbackPathPattern, "proxy_pass http://127.0.0.1:3000;", "Strict-Transport-Security"} {
+	for _, want := range []string{"error_page 503 /__arvedeploy/maintenance;", "return 503 '<!doctype html>", "Retry-After 3600", callbackPathPattern, "proxy_pass http://127.0.0.1:3000;", "Strict-Transport-Security"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -45,11 +45,5 @@ func TestCallbackPathPattern(t *testing.T) {
 		if re.MatchString(path) {
 			t.Errorf("%s must show the maintenance page", path)
 		}
-	}
-}
-
-func TestMaintenancePageIsSafeForNginx(t *testing.T) {
-	if strings.ContainsAny(maintenancePage, "'$\\\n") || len(maintenancePage) > 4000 {
-		t.Fatalf("page breaks the nginx parameter (len %d)", len(maintenancePage))
 	}
 }

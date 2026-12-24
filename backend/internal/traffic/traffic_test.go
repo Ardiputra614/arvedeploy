@@ -204,7 +204,7 @@ func TestSwitchUsesCurrentMaintenanceMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Contains(string(conf), "return 503"); got != on {
+		if got := strings.Contains(string(conf), "/__arvedeploy/maintenance"); got != on {
 			t.Fatalf("maintenance page = %v, want %v:\n%s", got, on, conf)
 		}
 	}
