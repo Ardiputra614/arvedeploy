@@ -133,6 +133,21 @@ Setiap project mendefinisikan path, expected status, timeout, interval, dan
 jumlah percobaan. Check dilakukan dari VPS ke candidate sebelum traffic switch.
 Setelah switch, lakukan smoke test melalui Nginx.
 
+Worker mencoba health check sampai 30 kali dengan jeda 1 detik. Path `/` hanya
+membuktikan aplikasi menjawab (status di bawah 500 dianggap lolos). Pilih path
+yang ikut memeriksa database dan skema, supaya release yang butuh kolom baru
+tidak diberi traffic: untuk aplikasi ARVES GO pakai `/readyz` (503 selama
+database belum terhubung atau masih ada migrasi yang belum jalan) dan isi
+`DB_MIGRATE_ON_START=true` di Environment, karena ARVEDEPLOY tidak punya
+release command. Jangan pakai `/healthz`: path itu lolos walaupun database
+atau skemanya belum siap.
+
+Release lama dihentikan dengan SIGTERM setelah drain. Unit aplikasi memakai
+`TimeoutStopSec=20s`: aplikasi yang tidak keluar dalam 20 detik dibunuh
+dengan SIGKILL, jadi tidak tertinggal hidup setelah deploy. Log deploy
+`stopping the previous process failed` berarti aplikasi tidak keluar setelah
+SIGTERM; perbaiki aplikasinya.
+
 ## 9. Rollback
 - Pilih release sukses sebelumnya.
 - Pastikan artifact, env schema, dan runtime masih tersedia.

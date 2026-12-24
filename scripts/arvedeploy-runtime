@@ -252,6 +252,7 @@ case "${command}" in
       --property=TasksMax="${TASKS_MAX}" \
       --property=Restart=on-failure \
       --property=RestartSec=3 \
+      --property=TimeoutStopSec=20s \
       --property=StandardOutput="append:${log_file}" \
       --property=StandardError="append:${log_file}" \
       --setenv=HOME="${STATE_DIR}" \

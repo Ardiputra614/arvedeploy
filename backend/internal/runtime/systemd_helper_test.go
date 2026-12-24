@@ -109,6 +109,9 @@ func TestRuntimeHelperStartsHardenedUnit(t *testing.T) {
 		"--property=MemoryMax=512M",
 		"--property=CPUQuota=80%",
 		"--property=TasksMax=256",
+		// An app that ignores SIGTERM must be killed before the helper's
+		// 30s stop timeout, or the old release lingers after a deploy.
+		"--property=TimeoutStopSec=20s",
 		"--property=CapabilityBoundingSet=",
 		"--property=RestrictNamespaces=yes",
 		"--property=PrivateDevices=yes",
