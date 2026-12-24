@@ -28,7 +28,9 @@ import (
 )
 
 const (
-	healthCheckAttempts = 10
+	// About 30 seconds: a release may run its migrations before it listens
+	// (ARVES GO DB_MIGRATE_ON_START), while the old release keeps serving.
+	healthCheckAttempts = 30
 	healthCheckInterval = time.Second
 )
 

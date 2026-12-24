@@ -349,6 +349,9 @@ Environment=XDG_CACHE_HOME=/var/cache/arvedeploy/apps/%s
 ExecStart=%s
 Restart=on-failure
 RestartSec=3
+# SIGTERM, then SIGKILL after 20s, so a release that does not exit on its own
+# is gone before the runtime helper's 30s stop timeout.
+TimeoutStopSec=20s
 
 # Hardening & cgroup resource limits
 NoNewPrivileges=true
