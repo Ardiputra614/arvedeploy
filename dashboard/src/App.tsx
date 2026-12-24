@@ -969,12 +969,12 @@ export default function App() {
             )}
 
             {tab === 'environment' && isNative && (
-              <ProjectDatabase key={selectedProjectId} projectId={selectedProjectId} preset={selectedProject.preset}
+              <ProjectDatabase key={`buat-db-${selectedProjectId}`} projectId={selectedProjectId} preset={selectedProject.preset}
                 onCreated={() => loadDashboardData(selectedProjectId)} />
             )}
 
             {tab === 'environment' && isNative && isServerOwner && (
-              <DatabaseManage key={selectedProjectId} projectId={selectedProjectId} confirm={confirm} onChanged={reloadProject} />
+              <DatabaseManage key={`kelola-db-${selectedProjectId}`} projectId={selectedProjectId} confirm={confirm} onChanged={reloadProject} />
             )}
 
             {tab === 'environment' && (
