@@ -151,6 +151,15 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
   bisa membawa operasi keluar folder; file maksimal 50 MB, upload ditulis ke
   file sementara lalu di-rename (ukuran harus sama dengan `Content-Length`).
   Endpoint butuh izin `project:update` dan dicatat di audit log.
+- Cadangkan, pulihkan, ganti password, dan pindah database PostgreSQL hanya
+  untuk pemilik server, berjalan sebagai user `arvedeploy` dengan kredensial
+  database project (bukan superuser). Password dikirim ke `pg_dump`/`psql`
+  lewat environment proses, bukan argumen. Skrip `pg_dump` hanya dijalankan
+  `psql` bila memakai `\restrict` (CVE-2025-8714). File cadangan bermode 0600
+  di `/var/lib/arvedeploy/db-backups` dan tidak terenkripsi.
+- Backup ke Google Drive berjalan sebagai root lewat timer, di luar sudoers
+  user `arvedeploy`. Yang diunggah hanya arsip terenkripsi; izinnya
+  `drive.file` (hanya file buatan ARVEDEPLOY).
 - `arvedeploy-github apply` hanya menyimpan GitHub App yang baru dibuat dari
   tombol "Hubungkan GitHub": semua nilai dicek ketat (tanpa kutip/spasi/baris
   baru), private key diverifikasi dengan `openssl`, dan helper menolak bila

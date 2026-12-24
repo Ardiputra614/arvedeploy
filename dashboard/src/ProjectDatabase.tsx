@@ -3,6 +3,7 @@ import { apiFetch } from './api';
 
 interface Props {
   projectId: string;
+  preset: string;
   onCreated: () => Promise<void>;
 }
 
@@ -24,9 +25,10 @@ const MARIADB_SERVER: Record<string, string> = {
 // A database for this project, created only when someone asks for it here.
 // Nothing is installed from this card: MariaDB comes from the Toolchain page,
 // and PostgreSQL is the server ARVEDEPLOY itself runs on.
-export default function ProjectDatabase({ projectId, onCreated }: Props) {
+export default function ProjectDatabase({ projectId, preset, onCreated }: Props) {
   const [info, setInfo] = useState<DatabaseStatus | null>(null);
-  const [engine, setEngine] = useState<Engine>('mariadb');
+  // Go and Node projects start on PostgreSQL, the PHP ones on MariaDB.
+  const [engine, setEngine] = useState<Engine>(preset === 'go-binary' || preset === 'nextjs-node' ? 'postgres' : 'mariadb');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -87,7 +89,7 @@ export default function ProjectDatabase({ projectId, onCreated }: Props) {
       <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <select value={engine} onChange={(e) => { setEngine(e.target.value as Engine); setError(''); }} aria-label="Jenis database">
           <option value="mariadb">MariaDB (MySQL): variabel DB_*</option>
-          <option value="postgres">PostgreSQL: variabel DATABASE_URL</option>
+          {preset !== 'wordpress' && <option value="postgres">PostgreSQL: variabel DATABASE_URL</option>}
         </select>
         {!created && (
           <button className="primary" disabled={busy || !!blocked} onClick={() => void create()}>

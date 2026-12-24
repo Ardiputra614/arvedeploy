@@ -58,6 +58,11 @@ type Server struct {
 	Toolchains *toolchain.Manager
 	// InspectDB reads a database's size and status; nil connects to it.
 	InspectDB func(context.Context, dbinfo.Target) dbinfo.Result
+	// pg replaces the PostgreSQL programs behind database jobs (tests).
+	pg        *dbOps
+	dbJobMu   sync.Mutex
+	dbJobs    map[string]*dbJob
+	dbJobWait sync.WaitGroup
 	GitHub    *github.Client
 	// GitHubApp is nil unless ARVEDEPLOY_GITHUB_APP_* is configured.
 	GitHubApp *github.App
@@ -272,6 +277,14 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/v1/databases", s.requireAuth(s.handleListDatabases))
 	mux.HandleFunc("GET /api/v1/projects/{id}/database", s.requireAuth(s.handleGetProjectDatabase))
 	mux.HandleFunc("POST /api/v1/projects/{id}/database", s.requireAuth(s.handleProvisionDatabase))
+	mux.HandleFunc("GET /api/v1/projects/{id}/database/manage", s.requireAuth(s.handleDatabaseManage))
+	mux.HandleFunc("POST /api/v1/projects/{id}/database/backup", s.requireAuth(s.handleDatabaseBackup))
+	mux.HandleFunc("POST /api/v1/projects/{id}/database/restore", s.requireAuth(s.handleDatabaseRestore))
+	mux.HandleFunc("POST /api/v1/projects/{id}/database/password", s.requireAuth(s.handleDatabasePassword))
+	mux.HandleFunc("POST /api/v1/projects/{id}/database/move", s.requireAuth(s.handleDatabaseMove))
+	mux.HandleFunc("POST /api/v1/projects/{id}/database/move/undo", s.requireAuth(s.handleDatabaseMoveUndo))
+	mux.HandleFunc("GET /api/v1/projects/{id}/database/backups/{file}", s.requireAuth(s.handleDatabaseBackupDownload))
+	mux.HandleFunc("DELETE /api/v1/projects/{id}/database/backups/{file}", s.requireAuth(s.handleDatabaseBackupDelete))
 
 	mux.HandleFunc("GET /api/v1/monitoring/server", s.requireAuth(s.handleMonitoringServer))
 	mux.HandleFunc("GET /api/v1/toolchains", s.requireAuth(s.handleListToolchains))

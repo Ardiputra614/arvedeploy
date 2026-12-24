@@ -15,7 +15,7 @@ import (
 )
 
 // Names lists the toolchains the helper manages, in display order.
-var Names = []string{"go", "node", "php", "mariadb"}
+var Names = []string{"go", "node", "php", "mariadb", "pgclient"}
 
 // ErrUnknown is returned for a toolchain name the helper does not manage.
 var ErrUnknown = errors.New("unknown toolchain")

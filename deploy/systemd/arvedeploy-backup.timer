@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily ARVEDEPLOY backup to Google Drive
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Jakarta
+RandomizedDelaySec=15min
+# Runs after boot when the server was off at the scheduled time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

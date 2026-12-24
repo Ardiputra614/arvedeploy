@@ -161,7 +161,13 @@ atau mulai dari metadata baru dan deploy ulang aplikasi.
 ## 5. Retensi dan otomatisasi
 
 - Retensi default 7 hari. Sesuaikan dengan kebijakan dan kapasitas disk.
-- Jadwalkan backup harian, misalnya dengan cron. Simpan passphrase di file
+- **Otomatis ke Google Drive:** `sudo arvedeploy backup drive connect`
+  menyimpan passphrase di `/etc/arvedeploy/backup.env` dan token di
+  `/etc/arvedeploy/drive.json` (keduanya root 0600), lalu menyalakan
+  `arvedeploy-backup.timer` (tiap hari sekitar 02.30 WIB). Log:
+  `arvedeploy logs backup`. Di Drive disimpan 30 hari, minimal 7 file.
+  Simpan passphrase juga di luar server.
+- Tanpa Google Drive, jadwalkan sendiri, misalnya dengan cron. Simpan passphrase di file
   root-only, bukan di crontab:
 
   ```bash

@@ -65,11 +65,22 @@ func (s *Server) projectDatabaseURL(ctx context.Context, projectID string) (set,
 	return false, false, nil
 }
 
-// projectPostgresProvisioned reports whether ARVEDEPLOY created a PostgreSQL
-// database for the project (its DATABASE_URL points at arv_<key>).
+// projectPostgresProvisioned reports whether the app uses the PostgreSQL
+// database ARVEDEPLOY created for it, whichever variable names it (a moved
+// database may be in DB_DSN or DB_* instead of DATABASE_URL).
 func (s *Server) projectPostgresProvisioned(ctx context.Context, projectID string) (bool, error) {
-	_, ours, err := s.projectDatabaseURL(ctx, projectID)
-	return ours, err
+	vars, err := s.Store.ListEnvVars(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	var env []envEntry
+	for _, v := range vars {
+		// An unreadable variable says nothing about the database.
+		if plain, err := crypto.DecryptAESGCM(s.MasterKey, v.Ciphertext); err == nil {
+			env = append(env, envEntry{Key: v.Key, Scope: v.Scope, Value: string(plain)})
+		}
+	}
+	return postgresTargets(projectID, env).ours != nil, nil
 }
 
 // handleGetProjectDatabase reports which databases ARVEDEPLOY created for the
@@ -86,7 +97,12 @@ func (s *Server) handleGetProjectDatabase(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to read project environment")
 		return
 	}
-	urlSet, postgres, err := s.projectDatabaseURL(r.Context(), id)
+	urlSet, _, err := s.projectDatabaseURL(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read project environment")
+		return
+	}
+	postgres, err := s.projectPostgresProvisioned(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read project environment")
 		return
@@ -225,7 +241,12 @@ func (s *Server) handleProvisionDatabase(w http.ResponseWriter, r *http.Request)
 			{"DB_DATABASE", creds.Database},
 		}
 	} else {
-		set, ours, err := s.projectDatabaseURL(r.Context(), id)
+		set, _, err := s.projectDatabaseURL(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read project environment")
+			return
+		}
+		ours, err := s.projectPostgresProvisioned(r.Context(), id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to read project environment")
 			return

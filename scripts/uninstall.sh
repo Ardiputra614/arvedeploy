@@ -39,6 +39,9 @@ if command -v nft >/dev/null 2>&1; then
 fi
 rm -f /etc/systemd/system/arvedeploy-api.service /etc/systemd/system/arvedeploy-worker.service \
   /etc/systemd/system/arvedeploy-firewall.service
+# Daily backup timer (arvedeploy backup drive).
+systemctl disable --now arvedeploy-backup.timer 2>/dev/null || true
+rm -f /etc/systemd/system/arvedeploy-backup.service /etc/systemd/system/arvedeploy-backup.timer
 systemctl daemon-reload
 rm -rf /opt/arvedeploy
 # Privileged helpers and the sudoers allowlist grant the control-plane workers

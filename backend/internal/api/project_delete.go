@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -184,6 +185,12 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		}
+	}
+
+	if req.DeleteData {
+		if err := os.RemoveAll(s.backupDir(proj.ID)); err != nil {
+			dataWarnings = append(dataWarnings, "the database backups could not be removed")
 		}
 	}
 

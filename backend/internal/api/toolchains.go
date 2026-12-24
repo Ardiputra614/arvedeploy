@@ -46,7 +46,7 @@ func (s *Server) handleInstallToolchain(w http.ResponseWriter, r *http.Request) 
 	name := r.PathValue("name")
 	switch err := s.Toolchains.Install(name); {
 	case errors.Is(err, toolchain.ErrUnknown):
-		writeError(w, http.StatusBadRequest, "unknown toolchain; expected go, node or php")
+		writeError(w, http.StatusBadRequest, "unknown toolchain; expected go, node, php, mariadb or pgclient")
 		return
 	case errors.Is(err, toolchain.ErrBusy):
 		writeError(w, http.StatusConflict, "an install of this toolchain is already running")
