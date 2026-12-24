@@ -115,12 +115,14 @@ ${B}GitHub${N}
 
 ${B}Server${N}
   arvedeploy status                         services, health and version
-  arvedeploy logs [api|worker|nginx|install] [-f]
+  arvedeploy logs [api|worker|nginx|install|backup] [-f]
   arvedeploy domain apps DOMAIN|sslip|off   automatic <project>.DOMAIN addresses
   arvedeploy loopback [allow|deny PORT]     local ports apps may connect to on this server
   arvedeploy toolchain                      installed Go / Node.js / PHP / MariaDB / PostgreSQL client
   arvedeploy toolchain install NAME         install go, node, php, mariadb or pgclient
   arvedeploy backup                         encrypted backup (asks for a passphrase)
+  arvedeploy backup drive connect           daily encrypted backup to your Google Drive
+  arvedeploy backup drive now|status|off    upload now, show the last result, stop
   arvedeploy restore FILE                   restore a backup
   arvedeploy update [BRANCH]                install the latest ARVEDEPLOY from GitHub
   arvedeploy uninstall [--purge-data]       remove ARVEDEPLOY; data is kept unless --purge-data
@@ -149,6 +151,9 @@ cmd_status() {
   else
     echo "${Y}-${N} GitHub not connected (arvedeploy connect github)"
   fi
+  if [[ -s "${DRIVE_CONFIG}" ]]; then
+    echo "  Backup ke Google Drive: $(cat "${DRIVE_STATUS}" 2>/dev/null || echo "belum pernah")"
+  fi
   local apps
   apps="$(env_get ARVEDEPLOY_APPS_DOMAIN)"
   [[ -z "${apps}" ]] || ok "Apps domain: <project>.${apps}"
@@ -164,7 +169,8 @@ cmd_logs() {
     api|worker) journalctl -u "arvedeploy-${which}" -n 100 --no-pager ${follow} ;;
     nginx) if [[ -n "${follow}" ]]; then tail -n 100 -f /var/log/nginx/error.log; else tail -n 100 /var/log/nginx/error.log; fi ;;
     install) tail -n 100 /var/log/arvedeploy-install.log ;;
-    *) fail "logs: expected api, worker, nginx or install" ;;
+    backup) journalctl -u arvedeploy-backup -n 100 --no-pager ${follow} ;;
+    *) fail "logs: expected api, worker, nginx, install or backup" ;;
   esac
 }
 
@@ -308,7 +314,112 @@ for t in json.load(sys.stdin):
   esac
 }
 
+# --- daily backup to Google Drive ------------------------------------------
+
+DRIVE_BIN="${ARVEDEPLOY_CLI_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
+DRIVE_CONFIG="${ETC_DIR}/drive.json"
+DRIVE_ENV="${ETC_DIR}/backup.env"
+BACKUP_DIR="${ARVEDEPLOY_BACKUP_DIR:-/var/backups/arvedeploy}"
+DRIVE_STATUS="${BACKUP_DIR}/drive-status"
+DRIVE_TIMER="arvedeploy-backup.timer"
+SYSTEMCTL="${ARVEDEPLOY_CLI_SYSTEMCTL:-systemctl}"
+
+drive_passphrase() {
+  [[ -r "${DRIVE_ENV}" ]] || return 0
+  sed -n "s/^ARVEDEPLOY_BACKUP_PASSPHRASE='\(.*\)'\$/\1/p" "${DRIVE_ENV}" | tail -n1
+}
+
+drive_connect() {
+  [[ -x "${DRIVE_BIN}" ]] || fail "${DRIVE_BIN} not found; run: arvedeploy update"
+  local id secret p1 p2
+  cat <<EOF
+${B}Sekali saja: buat "OAuth client" di akun Google kamu${N}
+  1. https://console.cloud.google.com/ : buat project baru (mis. arvedeploy)
+  2. APIs & Services > Library : aktifkan "Google Drive API"
+  3. APIs & Services > OAuth consent screen : External, isi nama dan email,
+     lalu klik ${B}PUBLISH APP${N} (kalau dibiarkan "Testing", izinnya mati tiap 7 hari)
+  4. Credentials > Create credentials > OAuth client ID
+     Application type: ${B}TVs and Limited Input devices${N}
+  5. Salin Client ID dan Client secret ke sini.
+
+EOF
+  id="$(ask "Client ID")"
+  secret="$(ask_secret "Client secret")"
+  [[ "${id}" =~ ^[A-Za-z0-9._-]+$ ]] || fail "Client ID tidak valid"
+  [[ "${secret}" =~ ^[A-Za-z0-9._-]+$ ]] || fail "Client secret tidak valid"
+  if [[ -z "$(drive_passphrase)" ]]; then
+    echo
+    echo "${Y}Passphrase untuk mengenkripsi backup. Simpan juga di luar server:${N}"
+    echo "${Y}tanpa passphrase ini backup di Drive tidak bisa dibuka.${N}"
+    p1="$(ask_secret "Passphrase (min 12 karakter)")"
+    p2="$(ask_secret "Ulangi passphrase")"
+    [[ "${p1}" == "${p2}" ]] || fail "passphrase tidak sama"
+    [[ "${#p1}" -ge 12 ]] || fail "passphrase minimal 12 karakter"
+    case "${p1}" in *"'"*) fail "passphrase tidak boleh memuat tanda petik tunggal" ;; esac
+    ( umask 077; printf "ARVEDEPLOY_BACKUP_PASSPHRASE='%s'\n" "${p1}" > "${DRIVE_ENV}" )
+  fi
+  printf '{"client_id":"%s","client_secret":"%s"}' "${id}" "${secret}" |
+    "${DRIVE_BIN}" drive connect "${DRIVE_CONFIG}" || fail "belum tersambung; coba lagi"
+  "${SYSTEMCTL}" enable --now "${DRIVE_TIMER}" >/dev/null 2>&1 || warn "could not enable ${DRIVE_TIMER}"
+  ok "Google Drive tersambung. Backup berjalan tiap hari sekitar pukul 02.30 WIB."
+  echo "  Mengunggah backup pertama sekarang..."
+  drive_now
+}
+
+drive_record() { # OK|GAGAL message
+  install -d -m 0700 "${BACKUP_DIR}"
+  printf '%s %s %s\n' "$(date '+%Y-%m-%d %H:%M %Z')" "$1" "$2" > "${DRIVE_STATUS}"
+}
+
+drive_now() {
+  [[ -s "${DRIVE_CONFIG}" ]] || fail "Google Drive belum tersambung: arvedeploy backup drive connect"
+  [[ -x "${SHARE_DIR}/backup.sh" ]] || fail "backup script not installed; re-run install.sh"
+  local passphrase out archive
+  passphrase="$(drive_passphrase)"
+  [[ -n "${passphrase}" ]] || fail "passphrase tidak ada di ${DRIVE_ENV}; jalankan: arvedeploy backup drive connect"
+  if ! out="$(ARVEDEPLOY_BACKUP_PASSPHRASE="${passphrase}" bash "${SHARE_DIR}/backup.sh")"; then
+    drive_record GAGAL "backup tidak bisa dibuat"
+    fail "backup tidak bisa dibuat"
+  fi
+  echo "${out}"
+  archive="$(sed -n 's/^Encrypted backup created: //p' <<<"${out}" | tail -n1)"
+  [[ -f "${archive}" ]] || { drive_record GAGAL "file backup tidak ditemukan"; fail "file backup tidak ditemukan"; }
+  if ! "${DRIVE_BIN}" drive upload "${DRIVE_CONFIG}" "${archive}"; then
+    drive_record GAGAL "unggah ke Google Drive gagal (arvedeploy logs backup)"
+    fail "unggah ke Google Drive gagal; file tetap ada di ${archive}"
+  fi
+  drive_record OK "${archive##*/}"
+  ok "Backup tersimpan di Google Drive, folder \"ARVEDEPLOY Backup\""
+}
+
+cmd_drive() {
+  case "${1:-status}" in
+    connect) drive_connect ;;
+    now) drive_now ;;
+    status)
+      if [[ ! -s "${DRIVE_CONFIG}" ]]; then
+        echo "Google Drive belum tersambung (arvedeploy backup drive connect)"
+        return
+      fi
+      echo "Terakhir : $(cat "${DRIVE_STATUS}" 2>/dev/null || echo "belum pernah")"
+      "${SYSTEMCTL}" list-timers "${DRIVE_TIMER}" --no-pager 2>/dev/null || true
+      ;;
+    off)
+      "${SYSTEMCTL}" disable --now "${DRIVE_TIMER}" >/dev/null 2>&1 || true
+      rm -f -- "${DRIVE_CONFIG}"
+      ok "Backup harian ke Google Drive dimatikan. File di Drive tidak dihapus."
+      ;;
+    *) fail "usage: arvedeploy backup drive connect|now|status|off" ;;
+  esac
+}
+
 cmd_backup() {
+  if [[ "${1:-}" == drive ]]; then
+    shift
+    cmd_drive "$@"
+    return
+  fi
+  [[ $# -eq 0 ]] || fail "usage: arvedeploy backup [drive connect|now|status|off]"
   [[ -x "${SHARE_DIR}/backup.sh" ]] || fail "backup script not installed; re-run install.sh"
   if [[ -z "${ARVEDEPLOY_BACKUP_PASSPHRASE:-}" ]]; then
     local p1 p2
@@ -522,7 +633,7 @@ main() {
     logs) cmd_logs "$@" ;;
     domain) cmd_domain "$@" ;;
     toolchain) cmd_toolchain "$@" ;;
-    backup) cmd_backup ;;
+    backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
     update) cmd_update "$@" ;;
     uninstall) cmd_uninstall "$@" ;;

@@ -779,6 +779,10 @@ fi
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-api.service" /etc/systemd/system/arvedeploy-api.service
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-worker.service" /etc/systemd/system/arvedeploy-worker.service
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-firewall.service" /etc/systemd/system/arvedeploy-firewall.service
+# Daily backup to Google Drive; the timer stays off until
+# "arvedeploy backup drive connect".
+cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.service" /etc/systemd/system/arvedeploy-backup.service
+cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.timer" /etc/systemd/system/arvedeploy-backup.timer
 install -m 0644 -o root -g root "${REPO_ROOT}/deploy/firewall/arvedeploy.nft" /etc/arvedeploy/firewall.nft
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-panel" /usr/local/sbin/arvedeploy-panel
 install -d -m 0755 /usr/local/share/arvedeploy

@@ -1,0 +1,10 @@
+[Unit]
+Description=ARVEDEPLOY encrypted backup to Google Drive
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arvedeploy backup drive now
+TimeoutStartSec=2h
+Nice=10

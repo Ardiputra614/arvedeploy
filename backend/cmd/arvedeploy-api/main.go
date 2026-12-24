@@ -41,6 +41,13 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "drive" {
+		if err := driveCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "drive:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "nginx-site" {
 		if err := nginxSiteCommand(os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "nginx-site:", err)

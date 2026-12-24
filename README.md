@@ -151,6 +151,7 @@ arvedeploy domain apps apps.domainmu.com
 arvedeploy toolchain                 # Go, Node.js, PHP, MariaDB
 arvedeploy toolchain install php
 arvedeploy backup                    # backup terenkripsi
+arvedeploy backup drive connect      # backup harian otomatis ke Google Drive
 arvedeploy restore FILE
 arvedeploy update                    # pasang versi terbaru dari GitHub
 ```
@@ -281,6 +282,23 @@ arvedeploy restore /var/backups/arvedeploy/arvedeploy-backup-<waktu>.tar.gz.enc
 ```
 
 Backup mencakup database ARVEDEPLOY, konfigurasi, data aplikasi (upload, storage, SQLite), serta database MariaDB dan PostgreSQL project yang ada di server ini. Simpan salinannya di luar server. Detail: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
+
+#### Backup harian ke Google Drive
+
+```bash
+sudo arvedeploy backup drive connect   # sekali: hubungkan akun Google
+sudo arvedeploy backup drive status    # hasil terakhir dan jadwal berikutnya
+sudo arvedeploy backup drive now       # backup dan unggah sekarang
+sudo arvedeploy backup drive off       # matikan
+```
+
+Tiap hari sekitar pukul 02.30 WIB backup terenkripsi diunggah ke folder
+**ARVEDEPLOY Backup**. Di Drive disimpan 30 hari (minimal 7 file terbaru).
+`connect` memandu pembuatan OAuth client (sekali saja), lalu menampilkan kode
+untuk diketik di HP. ARVEDEPLOY hanya bisa melihat file yang dibuatnya
+sendiri (izin `drive.file`). **Simpan passphrase di luar server**: tanpa itu
+file di Drive tidak bisa dibuka. Memulihkan: unduh file `.enc` dari Drive,
+salin ke server, lalu `sudo arvedeploy restore <file>`.
 
 ### Update ARVEDEPLOY
 
