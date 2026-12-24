@@ -177,8 +177,12 @@ running="$(systemctl list-units --type=service --state=running --no-legend "${GO
 
 log "simulated reboot: app processes are gone, worker restart brings them back"
 systemctl stop 'arvedeploy-app-*'
-code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: ${GO_HOST}" http://127.0.0.1/ || true)"
-[[ "${code}" != 200 ]] || fail "app still answering after its unit was stopped"
+code="$(curl -sS -o "${WORK}/down.html" -D "${WORK}/down.hdr" -w '%{http_code}' -H "Host: ${GO_HOST}" http://127.0.0.1/ || true)"
+[[ "${code}" == 503 ]] || fail "stopped app must get the ARVEDEPLOY page with 503 (got ${code})"
+grep -qi '^Retry-After: 30' "${WORK}/down.hdr" || fail "down page lacks Retry-After"
+grep -q 'Sebentar lagi kembali' "${WORK}/down.html" || fail "down page not served: $(head -c 200 "${WORK}/down.html")"
+json="$(curl -sS -H "Host: ${GO_HOST}" -H 'Accept: application/json' http://127.0.0.1/api/x || true)"
+[[ "$(jq -r .error <<<"${json}" 2>/dev/null)" == service_unavailable ]] || fail "JSON clients must get the JSON down body (got ${json})"
 systemctl restart arvedeploy-worker
 for _ in $(seq 1 60); do [[ "$(get "${GO_HOST}" 2>/dev/null)" == go-v2 ]] && break; sleep 1; done
 [[ "$(get "${GO_HOST}")" == go-v2 ]] || fail "active release was not restarted after worker restart"
