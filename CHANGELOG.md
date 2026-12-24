@@ -5,6 +5,17 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): kelola PostgreSQL per project
+- Tombol **Buat database** juga muncul di project Go dan Next.js.
+- **Kelola PostgreSQL** (pemilik server): cadangkan, unduh, pulihkan, ganti
+  password, dan **Pindahkan ke server ini** dari database luar seperti Aiven
+  (baris dicocokkan, database lama hanya dibaca, bisa dikembalikan).
+- Toolchain baru **PostgreSQL client 18** (`pgclient`) untuk menyalin dari
+  server yang lebih baru.
+- Menghapus project beserta datanya juga menghapus database PostgreSQL yang
+  dipakai lewat `DB_DSN`/`DB_*`, dan cadangan database-nya.
+- Perlu `sudo arvedeploy update`.
+
 ### Added (2026-12): halaman otomatis saat aplikasi down
 - **Halaman "sebentar lagi kembali"**: bila Nginx tidak bisa menghubungi
   aplikasi native (502/503/504 dari Nginx sendiri), pengunjung melihat

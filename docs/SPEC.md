@@ -142,7 +142,7 @@ Release baru berjalan berdampingan dengan release lama sampai health check lulus
 Preset yang belum didukung ditolak di boundary API agar tidak ada project yang
 dibuat lalu gagal jauh di worker. Endpoint tambahan: `GET /api/v1/toolchains`,
 `POST /api/v1/toolchains/{name}/install` (owner), `GET|POST
-/api/v1/projects/{id}/database` (database MariaDB atau PostgreSQL per project, hanya bila diminta; body POST `{"engine": "mariadb"|"postgres"}`).
+/api/v1/projects/{id}/database` (database MariaDB atau PostgreSQL per project, hanya bila diminta; body POST `{"engine": "mariadb"|"postgres"}`). `/api/v1/projects/{id}/database/{manage,backup,restore,password,move,move/undo,backups/{file}}` (pemilik server) berjalan di belakang dan statusnya dibaca dari `manage`.
 `PATCH /api/v1/projects/{id}` juga menerima `go_version`, `node_version`, dan
 `php_version` (string; kosong = otomatis atau bawaan server; PHP diisi versi
 FrankenPHP).

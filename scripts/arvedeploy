@@ -118,8 +118,8 @@ ${B}Server${N}
   arvedeploy logs [api|worker|nginx|install] [-f]
   arvedeploy domain apps DOMAIN|sslip|off   automatic <project>.DOMAIN addresses
   arvedeploy loopback [allow|deny PORT]     local ports apps may connect to on this server
-  arvedeploy toolchain                      installed Go / Node.js / PHP / MariaDB
-  arvedeploy toolchain install NAME         install go, node, php or mariadb
+  arvedeploy toolchain                      installed Go / Node.js / PHP / MariaDB / PostgreSQL client
+  arvedeploy toolchain install NAME         install go, node, php, mariadb or pgclient
   arvedeploy backup                         encrypted backup (asks for a passphrase)
   arvedeploy restore FILE                   restore a backup
   arvedeploy update [BRANCH]                install the latest ARVEDEPLOY from GitHub
@@ -301,7 +301,7 @@ for t in json.load(sys.stdin):
 ' 2>/dev/null || "${TOOLCHAIN}" status
       ;;
     install)
-      [[ -n "${2:-}" ]] || fail "usage: arvedeploy toolchain install go|node|php|mariadb"
+      [[ -n "${2:-}" ]] || fail "usage: arvedeploy toolchain install go|node|php|mariadb|pgclient"
       "${TOOLCHAIN}" install "$2"
       ;;
     *) fail "usage: arvedeploy toolchain [install NAME]" ;;

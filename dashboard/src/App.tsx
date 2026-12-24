@@ -30,6 +30,7 @@ import GitHubSettings, { startAppInstall } from './GitHubSettings';
 import Toolchains from './Toolchains';
 import Databases from './Databases';
 import ProjectDatabase from './ProjectDatabase';
+import DatabaseManage from './DatabaseManage';
 import HttpsSettingsCard from './HttpsSettings';
 import TwoStepLogin from './TwoStepLogin';
 import DeleteProject from './DeleteProject';
@@ -220,6 +221,8 @@ export default function App() {
       setError((e as Error).message);
     }
   }, []);
+
+  const reloadProject = useCallback(() => loadDashboardData(selectedProjectId), [loadDashboardData, selectedProjectId]);
 
   const loadGitHub = useCallback(async () => {
     try {
@@ -965,8 +968,13 @@ export default function App() {
               </div>
             )}
 
-            {tab === 'environment' && (selectedProject.preset === 'laravel' || selectedProject.preset === 'wordpress') && (
-              <ProjectDatabase projectId={selectedProjectId} onCreated={() => loadDashboardData(selectedProjectId)} />
+            {tab === 'environment' && isNative && (
+              <ProjectDatabase key={selectedProjectId} projectId={selectedProjectId} preset={selectedProject.preset}
+                onCreated={() => loadDashboardData(selectedProjectId)} />
+            )}
+
+            {tab === 'environment' && isNative && isServerOwner && (
+              <DatabaseManage key={selectedProjectId} projectId={selectedProjectId} confirm={confirm} onChanged={reloadProject} />
             )}
 
             {tab === 'environment' && (

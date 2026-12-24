@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from './api';
 
 export interface Toolchain {
-  name: 'go' | 'node' | 'php';
+  name: 'go' | 'node' | 'php' | 'mariadb' | 'pgclient';
   installed: boolean;
   version: string;
   path: string;
@@ -17,6 +17,8 @@ const LABELS: Record<Toolchain['name'], { title: string; usedBy: string }> = {
   go: { title: 'Go', usedBy: 'Project Go server' },
   node: { title: 'Node.js', usedBy: 'React/Vite, Next.js, aset Vite Laravel' },
   php: { title: 'PHP (FrankenPHP + Composer)', usedBy: 'Laravel' },
+  mariadb: { title: 'MariaDB', usedBy: 'Database Laravel dan WordPress' },
+  pgclient: { title: 'PostgreSQL client 18', usedBy: 'Memindahkan database dari server yang lebih baru (mis. Aiven)' },
 };
 
 const STATE_LABEL: Record<Toolchain['state'], string> = {

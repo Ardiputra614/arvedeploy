@@ -15,6 +15,10 @@
 # applications on the host keep their own Go/Node/PHP. MariaDB (database
 # server for PHP apps) is the one exception: it comes from the signed Ubuntu
 # packages and runs as the system mariadb service, bound to localhost.
+# "pgclient" is the other: the PostgreSQL client programs from
+# apt.postgresql.org (signed), needed to copy a database from an outside server
+# that is newer than this server's PostgreSQL. No database server is added or
+# upgraded.
 #
 # ensure-version is for projects that ask for another version (go.mod,
 # .nvmrc, package.json engines or a version set in the dashboard). Those live
@@ -41,6 +45,7 @@ FRANKENPHP_SHA_X86_64="5c8b81c1d093fbc188f4ee09ed9bde6e5ef4f40c9a22b453fb60eeaf8
 FRANKENPHP_SHA_AARCH64="9cb3a31d10c7e8bf2448d599937bda889bdff8d3934011ee1b6a40e4fab5c5a5"
 COMPOSER_VERSION_PIN="2.11.3"
 COMPOSER_SHA="04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec"
+PGCLIENT_PIN="18"
 PHP_WRAPPER_MARK="arvedeploy-php-wrapper-v2"
 
 fail() {
@@ -62,8 +67,8 @@ arch() {
 
 valid_name() {
   case "$1" in
-    go|node|php|mariadb) ;;
-    *) fail "unknown toolchain: $1 (expected go, node, php or mariadb)" ;;
+    go|node|php|mariadb|pgclient) ;;
+    *) fail "unknown toolchain: $1 (expected go, node, php, mariadb or pgclient)" ;;
   esac
 }
 
@@ -129,6 +134,14 @@ detect_mariadb() {
     printf '%s\t%s\t%s\n' "MariaDB ${v} (${running})" "$c" system
     return 0
   done
+}
+
+detect_pgclient() {
+  v="${PGCLIENT_PIN}"
+  c="${ARVEDEPLOY_PG_ROOT:-/usr/lib/postgresql}/${v}/bin/pg_dump"
+  [ -x "$c" ] || return 0
+  full="$("$c" --version 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n1)"
+  printf '%s\t%s\t%s\n' "PostgreSQL client ${full:-$v}" "$c" arvedeploy
 }
 
 # --- install --------------------------------------------------------------
@@ -249,6 +262,26 @@ install_mariadb() {
     [ "$i" -lt 60 ] || fail "MariaDB did not start"
     sleep 1
   done
+}
+
+# The client programs only, from the PostgreSQL project's apt repository. The
+# repository is pinned low, so "apt upgrade" never moves this server's
+# PostgreSQL over to its packages.
+install_pgclient() {
+  command -v apt-get >/dev/null 2>&1 || fail "PostgreSQL client install needs apt-get (Ubuntu/Debian)"
+  export DEBIAN_FRONTEND=noninteractive
+  codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+  [ -n "${codename}" ] || fail "unknown Ubuntu/Debian release"
+  apt-get update -qq >&2
+  apt-get install -y -qq postgresql-common ca-certificates >&2
+  if ! grep -rqs 'apt\.postgresql\.org' /etc/apt/sources.list /etc/apt/sources.list.d; then
+    printf 'Package: *\nPin: origin apt.postgresql.org\nPin-Priority: 100\n' \
+      > /etc/apt/preferences.d/arvedeploy-pgdg
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >&2 \
+      || fail "could not add the apt.postgresql.org repository"
+  fi
+  apt-get update -qq >&2
+  apt-get install -y -qq -t "${codename}-pgdg" "postgresql-client-${PGCLIENT_PIN}" >&2
 }
 
 # --- other versions (ensure-version) ----------------------------------------
@@ -424,7 +457,7 @@ run_install() {
 status() {
   printf '['
   first=1
-  for name in go node php mariadb; do
+  for name in go node php mariadb pgclient; do
     line="$("detect_${name}" || true)"
     state=""
     [ ! -f "${STATE_DIR}/${name}.state" ] || state="$(cat "${STATE_DIR}/${name}.state")"
@@ -453,7 +486,7 @@ status() {
     fi
     # Other versions installed for projects that asked for them.
     extra=""
-    if [ "$name" != mariadb ] && [ -d "${VERSIONS_DIR}" ]; then
+    if [ "$name" != mariadb ] && [ "$name" != pgclient ] && [ -d "${VERSIONS_DIR}" ]; then
       for d in "${VERSIONS_DIR}/${name}-"*; do
         [ -d "$d" ] || continue
         [ -z "$extra" ] || extra="${extra},"

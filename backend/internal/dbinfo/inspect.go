@@ -71,10 +71,10 @@ func Inspect(ctx context.Context, t Target) Result {
 	return Result{Status: StatusOK, SizeBytes: size}
 }
 
-// postgresConfig builds the connection from separate fields. The project's
+// PostgresConfig builds the connection from separate fields. The project's
 // string is never handed to the driver, so it cannot name files to read
 // (sslkey, passfile, service).
-func postgresConfig(t Target) (*pgx.ConnConfig, error) {
+func PostgresConfig(t Target) (*pgx.ConnConfig, error) {
 	mode := strings.ToLower(t.TLS)
 	switch mode {
 	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
@@ -94,7 +94,7 @@ func postgresConfig(t Target) (*pgx.ConnConfig, error) {
 }
 
 func postgresSize(ctx context.Context, t Target) (int64, error) {
-	cfg, err := postgresConfig(t)
+	cfg, err := PostgresConfig(t)
 	if err != nil {
 		return 0, err
 	}

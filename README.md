@@ -27,6 +27,7 @@ ARVEDEPLOY adalah panel deployment self-hosted untuk VPS, seperti Vercel versi r
 - **Toolchain otomatis.** Go, Node.js, dan PHP (FrankenPHP + Composer) dipasang saat pertama dibutuhkan, versi tetap dan diverifikasi checksum. Tiap proyek bisa memakai versi Go/Node/PHP sendiri (dari `go.mod`, `.nvmrc`, `package.json`, atau Pengaturan build), diunduh dan dicek checksum resmi saat dibutuhkan. MariaDB dipasang hanya bila kamu memilihnya di menu Toolchain. Terlihat di tab **Toolchain** atau `arvedeploy toolchain`.
 - **Database per project, bila dipilih.** MariaDB (variabel `DB_*`) atau PostgreSQL (variabel `DATABASE_URL`), dipilih saat membuat proyek atau di Environment → **Database project**. Tiap proyek punya user database sendiri yang tidak bisa membuka database proyek lain.
 - **Menu Database (pemilik server).** Melihat database yang dipakai tiap proyek, di server ini maupun di luar (mis. Aiven), beserta ukuran dan status koneksinya. Hanya membaca.
+- **Kelola PostgreSQL per proyek (pemilik server).** Cadangkan, pulihkan, ganti password, dan pindahkan database dari layanan luar (mis. Aiven) ke server ini. Lihat [Kelola PostgreSQL](#kelola-postgresql).
 - Docker dan runtime lain belum didukung.
 
 ---
@@ -179,7 +180,7 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
 ## 🚢 Deploy Project
 
 1. **Project baru** → pilih repository dan branch. Framework **terdeteksi otomatis** (Laravel, WordPress, Next.js, Vite/React/Vue, CRA, Astro, Go) dan folder output, package Go, serta health check langsung diisi; tinggal ubah bila perlu.
-2. **Environment**: isi variabel (terenkripsi AES-256-GCM). **Ambil dari .env.example** mengisi daftar nama variabel dari repo (root atau folder backend) — tinggal isi nilainya; alamat seperti `127.0.0.1:8090` otomatis jadi `127.0.0.1:${PORT}`. **Tempel .env** untuk memasukkan banyak variabel sekaligus. **Database project**: pilih MariaDB atau PostgreSQL lalu **Buat database**; `DATABASE_URL` yang sudah kamu isi sendiri tidak ditimpa.
+2. **Environment**: isi variabel (terenkripsi AES-256-GCM). **Ambil dari .env.example** mengisi daftar nama variabel dari repo (root atau folder backend) — tinggal isi nilainya; alamat seperti `127.0.0.1:8090` otomatis jadi `127.0.0.1:${PORT}`. **Tempel .env** untuk memasukkan banyak variabel sekaligus. **Database project** (Go, Next.js, Laravel, WordPress): pilih MariaDB atau PostgreSQL lalu **Buat database**; `DATABASE_URL` yang sudah kamu isi sendiri tidak ditimpa.
 3. **Domain**: tambahkan domain sendiri (HTTPS otomatis), atau aktifkan alamat otomatis dengan `arvedeploy domain apps sslip` tanpa membeli domain.
 4. Push ke GitHub → build → health check → traffic pindah tanpa downtime. Progres deploy (tahap, pemicu, commit) muncul langsung di daftar project dan halaman project tanpa refresh, dan log build bisa dipantau secara real-time.
 5. **Rollback** ke release sebelumnya kapan saja dari dashboard.
@@ -245,6 +246,33 @@ server dikenali dari alamatnya. Perubahan di Environment baru dipakai aplikasi
 setelah deploy atau Restart. Halaman ini tidak membackup database; untuk itu
 lihat bagian di bawah (database di server lain tidak ikut).
 
+### Kelola PostgreSQL
+
+Di **Environment → Kelola PostgreSQL** (khusus pemilik server) sebuah proyek:
+
+- **Cadangkan sekarang**: `pg_dump` database yang dipakai aplikasi. Disimpan 7
+  cadangan terbaru per proyek di `/var/lib/arvedeploy/db-backups`, bisa
+  diunduh atau dihapus.
+- **Pulihkan**: hanya database di server ini, dari cadangan yang dibuat di
+  sini. Aplikasi dihentikan sebentar, isi sekarang dicadangkan dulu, lalu
+  `pg_restore` berjalan dalam satu transaksi (gagal = tidak ada yang berubah).
+  Tabel yang dibuat setelah cadangan itu tidak dihapus.
+- **Ganti password**: password acak baru, variabel Environment diperbarui,
+  aplikasi dijalankan ulang.
+- **Pindahkan ke server ini**: untuk proyek yang memakai database luar.
+  Aplikasi dihentikan, data disalin, jumlah baris tiap tabel dicocokkan,
+  Environment diarahkan ke database lokal, lalu aplikasi dijalankan dan dicek.
+  Kalau ada yang gagal, aplikasi tetap memakai database lama. Database lama
+  hanya dibaca, jadi tetap bisa dipakai lewat **Kembali ke database lama**
+  (data yang masuk sesudah pindah tidak ikut kembali).
+
+Kalau database luar memakai PostgreSQL yang lebih baru dari server ini, pasang
+dulu **PostgreSQL client 18** dari menu Toolchain
+(`sudo arvedeploy toolchain install pgclient`); yang dipasang hanya program
+klien dari apt.postgresql.org, server PostgreSQL tidak diubah. Aplikasi yang
+hanya membaca `DB_DSN` atau `DB_*` ikut dialihkan, karena yang diubah adalah
+variabel yang sebelumnya menunjuk database luar.
+
 ### Backup dan restore
 
 ```bash
@@ -252,7 +280,7 @@ arvedeploy backup                     # menanyakan passphrase (min 12 karakter)
 arvedeploy restore /var/backups/arvedeploy/arvedeploy-backup-<waktu>.tar.gz.enc
 ```
 
-Backup mencakup database ARVEDEPLOY, konfigurasi, data aplikasi (upload, storage, SQLite), dan database MariaDB project. Simpan salinannya di luar server. Detail: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
+Backup mencakup database ARVEDEPLOY, konfigurasi, data aplikasi (upload, storage, SQLite), serta database MariaDB dan PostgreSQL project yang ada di server ini. Simpan salinannya di luar server. Detail: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 
 ### Update ARVEDEPLOY
 

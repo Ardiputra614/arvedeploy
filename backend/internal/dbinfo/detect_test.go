@@ -77,7 +77,7 @@ func TestInspectRefusesUnsafeTargets(t *testing.T) {
 // The project's connection string must not choose which files are read.
 func TestPostgresConfigIgnoresExtraParameters(t *testing.T) {
 	target := Detect(map[string]string{"DATABASE_URL": "postgres://u:p@db.example.com/d?sslmode=require&sslkey=/etc/x&passfile=/etc/y"})[0]
-	cfg, err := postgresConfig(target)
+	cfg, err := PostgresConfig(target)
 	if err != nil {
 		t.Fatal(err)
 	}
