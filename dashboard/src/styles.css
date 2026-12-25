@@ -215,6 +215,7 @@ a.muted:hover { color: var(--text); }
 .project-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; margin: 6px 0 18px; }
 .project-meta a { color: var(--muted); text-decoration: none; }
 .project-meta a:hover { color: var(--text); }
+.project-meta .auto-deploy { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: inherit; cursor: pointer; }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 18px; overflow-x: auto; }
 .tab {
   background: none; border: 0; padding: 10px 14px; cursor: pointer;

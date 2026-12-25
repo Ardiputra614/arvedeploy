@@ -294,6 +294,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/stop", s.requireAuth(s.handleProjectControl("stop")))
 	mux.HandleFunc("POST /api/v1/projects/{id}/start", s.requireAuth(s.handleProjectControl("start")))
 	mux.HandleFunc("POST /api/v1/projects/{id}/maintenance", s.requireAuth(s.handleProjectMaintenance))
+	mux.HandleFunc("POST /api/v1/projects/{id}/auto-deploy", s.requireAuth(s.handleProjectAutoDeploy))
 	mux.HandleFunc("GET /api/v1/projects/{id}/app-logs", s.requireAuth(s.handleAppLogs))
 	mux.HandleFunc("GET /api/v1/projects/{id}/terminal", s.requireAuth(s.handleTerminal))
 	mux.HandleFunc("GET /api/v1/projects/{id}/files", s.requireAuth(s.handleListFiles))
@@ -1573,7 +1574,7 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGitHubWebhook verifies X-Hub-Signature-256 over the raw body, then
-// deploys every project tracking the pushed repo+branch. Delivery IDs are
+// deploys every project tracking the pushed repo+branch with auto deploy on. Delivery IDs are
 // deduplicated per project, and older still-queued deployments of the same
 // project are superseded so a burst of pushes builds only the newest commit.
 func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
@@ -1654,10 +1655,15 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	var accepted []*models.Deployment
 	var duplicates []string
 	queueFull := false
+	autoOff, failed := 0, false
 	for i := range projects {
 		proj := &projects[i]
 		// A project bound to an installation only accepts pushes delivered for it.
 		if proj.GitHubInstallationID != 0 && payload.Installation.ID != 0 && proj.GitHubInstallationID != payload.Installation.ID {
+			continue
+		}
+		if !proj.AutoDeploy {
+			autoOff++
 			continue
 		}
 		if existing, err := s.Store.GetDeploymentByDeliveryID(r.Context(), proj.ID, deliveryID); err == nil {
@@ -1677,6 +1683,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		dep, err := s.enqueueWebhookDeployment(r.Context(), proj, deliveryID, payload.After, message)
 		if err != nil {
 			s.Logger.Error("webhook deployment enqueue failed", "project", proj.ID, "error", err)
+			failed = true
 			continue
 		}
 		accepted = append(accepted, dep)
@@ -1691,6 +1698,8 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, errQueueFull.Error())
 	case len(projects) == 0:
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored", "reason": "no matching project/branch"})
+	case autoOff > 0 && !failed:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored", "reason": "auto deploy is off"})
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment job")
 	}

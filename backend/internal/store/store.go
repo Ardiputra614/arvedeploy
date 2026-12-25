@@ -52,6 +52,8 @@ type Store interface {
 	UpdateProject(ctx context.Context, p *models.Project) error
 	// SetProjectMaintenance turns the maintenance page on or off.
 	SetProjectMaintenance(ctx context.Context, id string, on bool) error
+	// SetProjectAutoDeploy turns deploy-on-push on or off.
+	SetProjectAutoDeploy(ctx context.Context, id string, on bool) error
 
 	// GitHub connection (token encrypted with the control-plane master key)
 	SaveGitHubConnection(ctx context.Context, c *models.GitHubConnection) error

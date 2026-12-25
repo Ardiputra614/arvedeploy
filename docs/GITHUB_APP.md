@@ -126,6 +126,7 @@ Bila app sudah terpasang sebelumnya langsung dari GitHub, klik **Sinkronkan inst
 4. Klik **Deploy**. Deployment pertama langsung berjalan, dan log terlihat di menu **Logs**.
 
 Sesudah itu, setiap `git push` ke branch tersebut otomatis membangun dan men-deploy commit terbaru.
+Bila ingin deploy manual saja, hilangkan centang **Deploy otomatis** di halaman project, lalu pakai **Deploy ulang** saat mau men-deploy.
 
 - Satu repository + branch boleh dipakai beberapa project (misalnya monorepo frontend dan backend). Satu push men-deploy semuanya.
 - Bila beberapa push datang berturut-turut sebelum build mulai, hanya commit terbaru yang dibangun. Deployment lama ditandai `SUPERSEDED`.

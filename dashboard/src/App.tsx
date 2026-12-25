@@ -404,6 +404,19 @@ export default function App() {
     }
   }
 
+  async function setAutoDeploy(projectId: string, enabled: boolean) {
+    setControlBusy('auto-deploy');
+    try {
+      await apiFetch(`/api/v1/projects/${projectId}/auto-deploy`, { method: 'POST', body: JSON.stringify({ enabled }) });
+      setNotice(enabled ? 'Deploy otomatis menyala. Push berikutnya langsung di-deploy.' : 'Deploy otomatis mati. Klik Deploy ulang untuk men-deploy commit terbaru.');
+      await loadDashboardData(projectId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setControlBusy('');
+    }
+  }
+
   async function control(projectId: string, action: 'restart' | 'stop' | 'start') {
     setControlBusy(action);
     try {
@@ -629,7 +642,7 @@ export default function App() {
             <div className="page-head">
               <div>
                 <h1>Project</h1>
-                <p>Setiap push ke branch produksi otomatis di-build dan di-deploy.</p>
+                <p>Push ke branch produksi otomatis di-build dan di-deploy, kecuali deploy otomatis project itu dimatikan.</p>
               </div>
               {projects.length > 0 && (
                 <button className={showNew ? 'ghost' : 'primary'} onClick={() => setShowNew((v) => !v)}>{showNew ? 'Tutup' : 'Project baru'}</button>
@@ -651,7 +664,7 @@ export default function App() {
                         <tr key={p.id} className="clickable" onClick={() => openProject(p.id)}>
                           <td className="cell-main">
                             <div className="project-name">{p.name}</div>
-                            <div className="project-sub">{presetLabel(p.preset)}{p.repo_full_name ? ` · ${p.repo_full_name}` : ''}</div>
+                            <div className="project-sub">{presetLabel(p.preset)}{p.repo_full_name ? ` · ${p.repo_full_name}` : ''}{p.repo_full_name && p.auto_deploy === false ? ' · deploy manual' : ''}</div>
                           </td>
                           <td>
                             {isRunning(latest) && latest ? <DeployPill deployment={latest} /> : <span className={`badge ${dotClass(st)}`}>{statusText(st)}</span>}
@@ -756,6 +769,13 @@ export default function App() {
                 </a>
               )}
               {selectedURL && <a href={selectedURL} target="_blank" rel="noreferrer">{selectedURL.replace(/^https?:\/\//, '')}</a>}
+              {selectedProject.repo_full_name && (
+                <label className="auto-deploy">
+                  <input type="checkbox" checked={selectedProject.auto_deploy !== false} disabled={!!controlBusy}
+                    onChange={(e) => void setAutoDeploy(selectedProject.id, e.target.checked)} />
+                  Deploy otomatis
+                </label>
+              )}
             </div>
             {selectedLatest && (isRunning(selectedLatest) || (isRecentlyFinished(selectedLatest) && !dismissedDeploys.includes(selectedLatest.id))) && (
               <DeployProgress
@@ -780,7 +800,7 @@ export default function App() {
                 <div className="card">
                   <h3>Riwayat rilis</h3>
                   {deployments.length === 0 ? (
-                    <p className="muted">Belum ada deployment. Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</p>
+                    <p className="muted">Belum ada deployment. {selectedProject.auto_deploy === false ? 'Klik Deploy ulang.' : <>Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</>}</p>
                   ) : (
                     <div className="rail" ref={railRef}>
                       {deployments.slice(0, 8).reverse().map((d) => {

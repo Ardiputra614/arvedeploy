@@ -461,6 +461,23 @@ func TestWebhookDeploysEveryMatchingProjectAndSupersedes(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "duplicate_ignored") {
 		t.Fatalf("redelivery: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// A project with auto deploy off is skipped; the others still deploy.
+	if err := st.SetProjectAutoDeploy(ctx, "p-web", false); err != nil {
+		t.Fatal(err)
+	}
+	rec = webhookRequest(t, h, "push", "d3", push(strings.Repeat("c", 40)))
+	if after, _ := st.ListDeployments(ctx, "p-web"); rec.Code != http.StatusAccepted || len(after) != len(deps) {
+		t.Fatalf("auto deploy off: %d, p-web deployments %d", rec.Code, len(after))
+	}
+	// With every project off the push is ignored, not an error on GitHub.
+	if err := st.SetProjectAutoDeploy(ctx, "p-api", false); err != nil {
+		t.Fatal(err)
+	}
+	rec = webhookRequest(t, h, "push", "d4", push(strings.Repeat("d", 40)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "auto deploy is off") {
+		t.Fatalf("all off: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestWebhookInstallationDeletedUnlinks(t *testing.T) {

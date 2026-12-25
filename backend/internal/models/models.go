@@ -139,9 +139,13 @@ type Project struct {
 	// Maintenance makes nginx answer the project's domains with a 503
 	// maintenance page. Only SetProjectMaintenance changes it, so an
 	// UpdateProject with a stale copy cannot switch it off.
-	Maintenance bool      `json:"maintenance"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Maintenance bool `json:"maintenance"`
+	// AutoDeploy deploys the project on every push to Branch. New projects
+	// start with it on; only SetProjectAutoDeploy changes it.
+	AutoDeploy bool `json:"auto_deploy"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // GitHubConnection stores an encrypted GitHub token used to clone private
