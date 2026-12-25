@@ -80,6 +80,8 @@ export interface Project {
   php_version?: string;
   /** Visitors get a 503 maintenance page; callbacks still reach the app. */
   maintenance?: boolean;
+  /** Push to the branch deploys; off means only a manual deploy does. */
+  auto_deploy?: boolean;
   created_at?: string;
 }
 

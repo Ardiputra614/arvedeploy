@@ -5,6 +5,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): deploy otomatis bisa dimatikan per project
+- Centang **Deploy otomatis** di halaman project. Bila mati, push diabaikan
+  dan deploy hanya lewat **Deploy ulang**. Project yang sudah ada tetap
+  menyala. Perlu `sudo arvedeploy update`.
+
 ### Fixed (2026-12): kartu database tampil ganda
 - Kartu **Database project** tidak lagi menumpuk di tab Environment.
   Perlu `sudo arvedeploy update`.

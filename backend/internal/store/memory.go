@@ -189,6 +189,7 @@ func (m *MemoryStore) CreateProject(_ context.Context, p *models.Project) error 
 			return ErrDuplicate
 		}
 	}
+	p.AutoDeploy = true
 	m.projects[p.ID] = *p
 	return nil
 }
@@ -202,6 +203,7 @@ func (m *MemoryStore) UpdateProject(_ context.Context, p *models.Project) error 
 	}
 	updated := *p
 	updated.Maintenance = current.Maintenance
+	updated.AutoDeploy = current.AutoDeploy
 	m.projects[p.ID] = updated
 	return nil
 }
@@ -214,6 +216,18 @@ func (m *MemoryStore) SetProjectMaintenance(_ context.Context, id string, on boo
 		return ErrNotFound
 	}
 	p.Maintenance = on
+	m.projects[id] = p
+	return nil
+}
+
+func (m *MemoryStore) SetProjectAutoDeploy(_ context.Context, id string, on bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.projects[id]
+	if !ok {
+		return ErrNotFound
+	}
+	p.AutoDeploy = on
 	m.projects[id] = p
 	return nil
 }

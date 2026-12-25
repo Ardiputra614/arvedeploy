@@ -13,8 +13,8 @@ Keduanya berakhir pada kontrak artifact yang sama: manifest, SHA-256, validasi
 path, materialisasi release immutable, health check, lalu traffic switch.
 
 ## 2. Alur source deploy
-1. Webhook `push` terverifikasi untuk repository dan branch project, atau
-   operator memicu deploy manual.
+1. Webhook `push` terverifikasi untuk repository dan branch project yang
+   **Deploy otomatis**-nya menyala, atau operator memicu deploy manual.
 2. Jika `commit_sha` kosong, worker me-resolve head branch dengan
    `git ls-remote`.
 3. `arvedeploy-build checkout` mengambil **commit SHA penuh** (shallow fetch),

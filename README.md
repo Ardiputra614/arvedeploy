@@ -172,7 +172,7 @@ Wizard menampilkan isian untuk membuat GitHub App di `github.com/settings/apps/n
 
 1. Pasang app ke repository: `https://github.com/apps/<slug>/installations/new`.
 2. Login panel dengan tombol **Masuk dengan GitHub** (redirect biasa, juga di panel `http://IP:PORT`).
-3. Buat project dari repository. Setiap push ke branch project akan build dan deploy otomatis.
+3. Buat project dari repository. Setiap push ke branch project akan build dan deploy otomatis (bisa dimatikan per project, lihat **Deploy otomatis** di bawah).
 
 Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /root/app.pem --client-id Iv1.xxx --client-secret xxx --allow usernamekamu`. Panduan lengkap: [docs/GITHUB_APP.md](docs/GITHUB_APP.md).
 
@@ -192,7 +192,8 @@ Non-interaktif: `arvedeploy connect github --app-id 123 --slug nama-app --key /r
    - Halaman ini bergambar (ilustrasi SVG di dalam halaman, tanpa file luar), ikut mode terang/gelap, nyaman di HP, dan memuat ulang sendiri setiap menit. Klien API yang mengirim `Accept: application/json` mendapat JSON singkat.
    - **Halaman "sebentar lagi kembali" otomatis**: bila aplikasi Next.js, Go, Laravel, atau WordPress tidak bisa dihubungi Nginx (sedang di-Stop, restart, crash, atau belum siap), pengunjung melihat halaman bergambar yang sama gayanya dengan HTTP 503 + `Retry-After: 30`, bukan error 502/504 bawaan Nginx. Halaman mencoba lagi sendiri setiap 20 detik dan tidak di-cache (`Cache-Control: no-store`). Error yang dikirim aplikasi sendiri (mis. 500 atau JSON error dari API) **tidak** diganti, jadi pesan error API tetap sampai ke klien. Situs statis tidak terpengaruh. Path `/__arvedeploy/` dipakai Nginx untuk halaman ini.
    - Setelah `sudo arvedeploy update`, halaman otomatis ini aktif per project pada **deploy berikutnya** (atau saat maintenance dinyalakan/dimatikan), karena saat itulah konfigurasi Nginx project ditulis ulang.
-8. Tab **File**: kelola data permanen aplikasi (upload WordPress, `storage/` Laravel, SQLite) — lihat, unggah, edit teks, unduh, ganti nama, hapus (maks. 50 MB per file). Kode aplikasi tetap lewat Git.
+8. **Deploy otomatis** (centang di halaman project, khusus owner dan admin): bawaannya menyala. Bila dimatikan, push ke branch project tidak men-deploy apa pun; klik **Deploy ulang** untuk men-deploy commit terbaru branch itu. Deploy yang sudah antre atau berjalan tidak dibatalkan, dan project lain yang memakai repo yang sama tidak terpengaruh.
+9. Tab **File**: kelola data permanen aplikasi (upload WordPress, `storage/` Laravel, SQLite) — lihat, unggah, edit teks, unduh, ganti nama, hapus (maks. 50 MB per file). Kode aplikasi tetap lewat Git.
 
 Ringkas per jenis:
 
