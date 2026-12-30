@@ -89,6 +89,9 @@ Lalu di panel:
 3. Tambahkan domain (HTTPS otomatis) atau `arvedeploy domain apps sslip`.
 4. Push ke branch project, pantau deploy, lalu coba rollback.
 
+Memakai Cloudflare di depan server? Ikuti urutan DNS dan SSL di
+[README, Di belakang Cloudflare](README.md#%EF%B8%8F-di-belakang-cloudflare).
+
 ## 4. Update, backup, uninstall
 
 - Update: `arvedeploy update`. Lihat [docs/UPGRADE.md](docs/UPGRADE.md).

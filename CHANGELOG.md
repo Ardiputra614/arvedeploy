@@ -5,6 +5,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): IP asli pengunjung di belakang Cloudflare
+- Nginx mengambil IP pengunjung dari `CF-Connecting-IP`, hanya untuk koneksi
+  dari rentang IP resmi Cloudflare. Aplikasi, log, dan pembatasan login panel
+  tidak lagi melihat IP Cloudflare. Domain tanpa Cloudflare tidak berubah.
+  Perlu `sudo arvedeploy update`.
+
 ### Added (2026-12): deploy otomatis bisa dimatikan per project
 - Centang **Deploy otomatis** di halaman project. Bila mati, push diabaikan
   dan deploy hanya lewat **Deploy ulang**. Project yang sudah ada tetap

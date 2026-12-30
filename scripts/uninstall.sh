@@ -77,6 +77,11 @@ if [[ -f "${NGINX_INCLUDE}" ]] && grep -qF "${NGINX_APP_DIR}/*.conf;" "${NGINX_I
   rm -f "${NGINX_INCLUDE}"
   nginx_changed=true
 fi
+CLOUDFLARE_CONF="/etc/nginx/conf.d/arvedeploy-cloudflare.conf"
+if [[ -f "${CLOUDFLARE_CONF}" ]] && grep -q 'Managed by ARVEDEPLOY' "${CLOUDFLARE_CONF}"; then
+  rm -f "${CLOUDFLARE_CONF}"
+  nginx_changed=true
+fi
 if [[ -d "${NGINX_APP_DIR}" ]]; then
   # Application vhosts are named proj_<hex>-<hostname>.conf by the worker.
   find "${NGINX_APP_DIR}" -maxdepth 1 -type f -name 'proj_*.conf' -delete 2>/dev/null || true

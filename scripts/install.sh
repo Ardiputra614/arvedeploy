@@ -351,6 +351,16 @@ EOF
 fi
 chmod 0644 "${NGINX_INCLUDE}"
 
+# Behind Cloudflare, take the visitor's address from CF-Connecting-IP (only on
+# connections from Cloudflare). Covers every site, the existing ones too.
+CLOUDFLARE_CONF="/etc/nginx/conf.d/arvedeploy-cloudflare.conf"
+install -m 0644 "${REPO_ROOT}/deploy/nginx/cloudflare-realip.conf" "${CLOUDFLARE_CONF}"
+if ! nginx -t >/dev/null 2>&1; then
+  # nginx allows real_ip_header once: this server may already set its own.
+  rm -f "${CLOUDFLARE_CONF}"
+  log "Warning: nginx -t failed with ${CLOUDFLARE_CONF}, so it was not installed. Behind Cloudflare, sites would see Cloudflare's addresses."
+fi
+
 # Migrate application vhosts written by older releases from the shared
 # sites-enabled directory. Only regular ARVEDEPLOY files (project IDs are
 # proj_<hex>) are moved; unrelated sites and symlinks are never touched.
