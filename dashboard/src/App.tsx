@@ -147,7 +147,8 @@ export default function App() {
   // Newest deployment of each project, polled cheaply for live progress.
   const [latestDeps, setLatestDeps] = useState<Record<string, Deployment>>({});
   const [dismissedDeploys, setDismissedDeploys] = useState<string[]>([]);
-  const [envVars, setEnvVars] = useState<EnvVar[]>([]);
+  // Kept per project, so one project's variables can never show under another.
+  const [projEnv, setProjEnv] = useState<Record<string, EnvVar[]>>({});
   const [serverStats, setServerStats] = useState<ServerMonitoring | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [logs, setLogs] = useState<{ seq: number; level: string; message: string }[]>([]);
@@ -182,9 +183,64 @@ export default function App() {
 
   const deployments = projDeployments[selectedProjectId] || [];
   const domains = projDomains[selectedProjectId] || [];
+  const envVars: EnvVar[] | undefined = projEnv[selectedProjectId]; // undefined while loading
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
+  // Every load gets a number. An answer is dropped when a later load of the
+  // same data was already shown, so a slow answer never undoes a newer one.
+  const loadSeq = useRef(0);
+  const shownSeq = useRef<Record<string, number>>({});
+  const isNewest = useCallback((what: string, seq: number) => {
+    if ((shownSeq.current[what] || 0) > seq) return false;
+    shownSeq.current[what] = seq;
+    return true;
+  }, []);
+
+  // The three lists of one project. When a load fails, what is on screen stays.
+  const loadDeployments = useCallback(async (id: string) => {
+    const seq = ++loadSeq.current;
+    try {
+      const res = await apiFetch<{ deployments: Deployment[] | null }>(`/api/v1/projects/${id}/deployments`);
+      if (isNewest(`deployments:${id}`, seq)) setProjDeployments((m) => ({ ...m, [id]: res.deployments || [] }));
+    } catch {
+      setProjDeployments((m) => (m[id] ? m : { ...m, [id]: [] }));
+    }
+  }, [isNewest]);
+  const loadDomains = useCallback(async (id: string) => {
+    const seq = ++loadSeq.current;
+    try {
+      const res = await apiFetch<{ domains: Domain[] | null }>(`/api/v1/projects/${id}/domains`);
+      const loadedAt = Date.now();
+      const doms = (res.domains || []).map((d) => (d.issuing
+        ? { ...d, issuing_started_at: loadedAt - (d.issuing_for_seconds || 0) * 1000 }
+        : d));
+      if (isNewest(`domains:${id}`, seq)) setProjDomains((m) => ({ ...m, [id]: doms }));
+    } catch {
+      setProjDomains((m) => (m[id] ? m : { ...m, [id]: [] }));
+    }
+  }, [isNewest]);
+  const loadEnv = useCallback(async (id: string) => {
+    const seq = ++loadSeq.current;
+    try {
+      const res = await apiFetch<{ env_vars: EnvVar[] | null }>(`/api/v1/projects/${id}/env`);
+      if (isNewest(`env:${id}`, seq)) setProjEnv((m) => ({ ...m, [id]: res.env_vars || [] }));
+    } catch {
+      setProjEnv((m) => (m[id] ? m : { ...m, [id]: [] }));
+    }
+  }, [isNewest]);
+  const loadProject = useCallback(async (id: string) => {
+    await Promise.all([loadDeployments(id), loadDomains(id), loadEnv(id)]);
+  }, [loadDeployments, loadDomains, loadEnv]);
+
+  // Refresh the page data. This never changes which project is open: the user
+  // may have moved on while the answers were under way. projId is a project
+  // to reload in full besides the open one (it was just changed).
+  const deploymentsLoaded = useRef(new Set<string>());
   const loadDashboardData = useCallback(async (projId?: string) => {
+    const seq = ++loadSeq.current;
+    const full = new Set([projId, selectedRef.current].filter((id): id is string => !!id));
+    // Not held up by the general requests below.
+    const loads = [...full].map((id) => loadProject(id));
     try {
       const [projRes, monRes, notifRes, httpsRes] = await Promise.all([
         apiFetch<{ projects: Project[] | null }>('/api/v1/projects'),
@@ -192,37 +248,44 @@ export default function App() {
         apiFetch<{ notifications: NotificationItem[] | null }>('/api/v1/notifications').catch(() => ({ notifications: [] })),
         apiFetch<HTTPSSettings>('/api/v1/settings/https').catch(() => null),
       ]);
-      setHttpsSettings(httpsRes);
       const list = projRes.projects || [];
-      setProjects(list);
-      setServerStats(monRes);
-      setNotifications(notifRes.notifications || []);
-
-      const perProject = await Promise.all(list.map(async (p) => {
-        const [dep, dom] = await Promise.all([
-          apiFetch<{ deployments: Deployment[] | null }>(`/api/v1/projects/${p.id}/deployments`).catch(() => ({ deployments: [] })),
-          apiFetch<{ domains: Domain[] | null }>(`/api/v1/projects/${p.id}/domains`).catch(() => ({ domains: [] })),
-        ]);
-        const loadedAt = Date.now();
-        const doms = (dom.domains || []).map((d) => (d.issuing
-          ? { ...d, issuing_started_at: loadedAt - (d.issuing_for_seconds || 0) * 1000 }
-          : d));
-        return [p.id, dep.deployments || [], doms] as const;
-      }));
-      setProjDeployments(Object.fromEntries(perProject.map(([id, d]) => [id, d] as const)));
-      setProjDomains(Object.fromEntries(perProject.map(([id, , d]) => [id, d] as const)));
-
-      const activeId = projId || selectedRef.current || list[0]?.id || '';
-      setSelectedProjectId(activeId);
-      if (activeId) {
-        const envRes = await apiFetch<{ env_vars: EnvVar[] | null }>(`/api/v1/projects/${activeId}/env`).catch(() => ({ env_vars: [] }));
-        setEnvVars(envRes.env_vars || []);
+      if (isNewest('general', seq)) {
+        setHttpsSettings(httpsRes);
+        setProjects(list);
+        setServerStats(monRes);
+        setNotifications(notifRes.notifications || []);
+        // Forget deleted projects.
+        const known = new Set([...list.map((p) => p.id), selectedRef.current]);
+        const prune = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => known.has(id)));
+        setProjDeployments(prune);
+        setProjDomains(prune);
+        setProjEnv(prune);
       }
+      if (!selectedRef.current && list[0]) {
+        selectedRef.current = list[0].id;
+        setSelectedProjectId(list[0].id);
+        full.add(list[0].id);
+        loads.push(loadProject(list[0].id));
+      }
+      for (const { id } of list) {
+        if (full.has(id)) {
+          deploymentsLoaded.current.add(id);
+          continue;
+        }
+        loads.push(loadDomains(id));
+        // Other projects only show their newest deployment, which pollLatest
+        // keeps current. One full load makes opening them instant.
+        if (!deploymentsLoaded.current.has(id)) {
+          deploymentsLoaded.current.add(id);
+          loads.push(loadDeployments(id));
+        }
+      }
+      await Promise.all(loads);
       setError('');
     } catch (e) {
       setError((e as Error).message);
     }
-  }, []);
+  }, [isNewest, loadProject, loadDomains, loadDeployments]);
 
   const reloadProject = useCallback(() => loadDashboardData(selectedProjectId), [loadDashboardData, selectedProjectId]);
 
@@ -530,7 +593,10 @@ export default function App() {
     setTab(t);
     setPage('project');
     setMenuOpen(false);
-    void loadDashboardData(id);
+    // Show the project now, with what is already loaded, and refresh only it.
+    selectedRef.current = id;
+    setSelectedProjectId(id);
+    void loadProject(id);
   }
 
   function go(p: Page) {
@@ -573,7 +639,9 @@ export default function App() {
       onCreated={async (p, warning) => {
         setShowNew(false);
         if (warning) setNotice(warning);
+        setProjects((list) => (list.some((x) => x.id === p.id) ? list : [...list, p]));
         openProject(p.id, 'logs');
+        void loadDashboardData();
       }}
     />
   );
@@ -833,7 +901,7 @@ export default function App() {
                 {selectedProject.repo_full_name && (
                   <BuildPlace key={`build-${selectedProject.id}`} project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
                 )}
-                <BuildSettings project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
+                <BuildSettings key={`pengaturan-${selectedProject.id}`} project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
                 {isServerOwner && (
                   <DeleteProject
                     key={selectedProject.id}
@@ -1006,8 +1074,8 @@ export default function App() {
               <DatabaseManage key={`kelola-db-${selectedProjectId}`} projectId={selectedProjectId} confirm={confirm} onChanged={reloadProject} />
             )}
 
-            {tab === 'environment' && (
-              <EnvImport projectId={selectedProject.id} existing={envVars} onSaved={() => loadDashboardData(selectedProject.id)} />
+            {tab === 'environment' && envVars && (
+              <EnvImport key={`impor-env-${selectedProject.id}`} projectId={selectedProject.id} existing={envVars} onSaved={() => loadDashboardData(selectedProject.id)} />
             )}
 
             {tab === 'environment' && (
@@ -1046,7 +1114,7 @@ export default function App() {
                 <table className="stack">
                   <thead><tr><th>Key</th><th>Scope</th><th>Nilai</th><th /></tr></thead>
                   <tbody>
-                    {envVars.map((ev) => (
+                    {envVars?.map((ev) => (
                       <tr key={ev.id}>
                         <td className="cell-main"><code>{ev.key}</code></td><td className="muted" data-label="Scope">{ev.scope}</td><td data-label="Nilai"><code className="faint">{ev.masked_value}</code></td>
                         <td className="actions">
@@ -1065,14 +1133,14 @@ export default function App() {
                         </td>
                       </tr>
                     ))}
-                    {envVars.length === 0 && <tr><td colSpan={4} className="muted">Belum ada variabel.</td></tr>}
+                    {!envVars?.length && <tr><td colSpan={4} className="muted">{envVars ? 'Belum ada variabel.' : 'Memuat variabel…'}</td></tr>}
                   </tbody>
                 </table>
               </div>
             )}
 
             {tab === 'applogs' && isNative && <AppLogs key={selectedProjectId} projectId={selectedProjectId} />}
-            {tab === 'files' && isNative && <FileManager projectId={selectedProjectId} confirm={confirm} />}
+            {tab === 'files' && isNative && <FileManager key={`file-${selectedProjectId}`} projectId={selectedProjectId} confirm={confirm} />}
             {tab === 'terminal' && isNative && isServerOwner && (
               <Suspense fallback={<div className="card muted">Memuat terminal…</div>}>
                 <ProjectTerminal key={selectedProjectId} projectId={selectedProjectId} />
