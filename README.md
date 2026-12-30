@@ -207,6 +207,27 @@ Upload artifact manual (tar.gz) tetap tersedia untuk build di CI luar. Detail: [
 
 ---
 
+## ☁️ Di belakang Cloudflare
+
+Cloudflare dipasang **di depan** server, bukan di dalam ARVEDEPLOY. Installer memasang `/etc/nginx/conf.d/arvedeploy-cloudflare.conf`: untuk koneksi yang datang dari [rentang IP Cloudflare](https://www.cloudflare.com/ips/), Nginx mengambil IP pengunjung dari `CF-Connecting-IP`, sehingga aplikasi, log, dan pembatasan login panel melihat IP asli. Koneksi dari alamat lain tidak berubah, jadi domain tanpa Cloudflare tidak terpengaruh. Server yang sudah terpasang cukup `arvedeploy update`; semua domain langsung ikut tanpa deploy ulang.
+
+1. Tambahkan domain ke Cloudflare, lalu ganti nameserver di tempat beli domain.
+2. **DNS**: A record ke IP server, **DNS only** (awan abu-abu) dulu.
+3. Tambahkan domain ke project di ARVEDEPLOY dan tunggu sertifikat Let's Encrypt terbit.
+4. **SSL/TLS**: pilih **Full (strict)**. Jangan **Flexible**: Cloudflare akan menghubungi server lewat HTTP, dialihkan ke HTTPS, lalu berputar tanpa henti.
+5. Ubah record menjadi **Proxied** (awan oranye).
+6. Biarkan **Always Use HTTPS** mati (server sudah mengalihkan sendiri), supaya pengecekan Let's Encrypt lewat HTTP tetap sampai.
+7. Bila memakai **Under Attack**, **Bot Fight Mode**, atau aturan WAF yang memberi challenge, kecualikan `/.well-known/acme-challenge/` (perpanjangan SSL) dan path callback/webhook pembayaran; robot tidak bisa menjawab challenge.
+
+Catatan:
+
+- Aplikasi membaca IP pengunjung dari `X-Real-IP` (atau `X-Forwarded-For` dengan `127.0.0.1` sebagai proxy tepercaya). Jangan percaya `CF-Connecting-IP` langsung di aplikasi: pengunjung yang tidak lewat Cloudflare bisa mengisinya sendiri.
+- Panel dengan port acak tidak bisa di-proxy Cloudflare; biarkan domain panel **DNS only**.
+- Daftar IP disimpan di `deploy/nginx/cloudflare-realip.conf` dan diperbarui lewat `arvedeploy update`.
+- Bila `nginx -t` gagal dengan file ini (mis. server sudah punya `real_ip_header` sendiri), installer tidak memasangnya dan menulis peringatan di log.
+
+---
+
 ## 🛡 Isolasi dan Keamanan
 
 - Panel tersembunyi di balik port dan kode masuk acak; password owner tidak disimpan sebagai teks setelah instalasi.
