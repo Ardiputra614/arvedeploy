@@ -151,6 +151,19 @@ func (m *Manager) Install(name string) error {
 	return nil
 }
 
+// Ensure installs a toolchain if it is missing and waits for it. An empty
+// version is the pinned one.
+func (m *Manager) Ensure(ctx context.Context, name, version string) error {
+	args := []string{"ensure", name}
+	if version != "" {
+		args = []string{"ensure-version", name, version}
+	}
+	if out, err := m.run(ctx, args...); err != nil {
+		return fmt.Errorf("install %s %s: %w: %s", name, version, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // ErrDatabaseServerMissing means MariaDB is not installed or not running.
 var ErrDatabaseServerMissing = errors.New("MariaDB is not installed")
 

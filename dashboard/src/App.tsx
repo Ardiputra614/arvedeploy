@@ -19,10 +19,12 @@ import {
   HTTPSSettings,
   httpsErrorMessage,
   lostWhileWaiting,
+  githubRunURL,
 } from './api';
 import FileManager from './FileManager';
 import AppLogs from './AppLogs';
 import BuildSettings from './BuildSettings';
+import BuildPlace from './BuildPlace';
 import EnvImport from './EnvImport';
 import LoginPage from './LoginPage';
 import NewProject from './NewProject';
@@ -34,7 +36,7 @@ import DatabaseManage from './DatabaseManage';
 import HttpsSettingsCard from './HttpsSettings';
 import TwoStepLogin from './TwoStepLogin';
 import DeleteProject from './DeleteProject';
-import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, shortSHA, stepLabel, triggerLabel } from './DeployProgress';
+import DeployProgress, { DeployPill, isRecentlyFinished, isRunning, isWaitingForGitHub, shortSHA, stepLabel, triggerLabel } from './DeployProgress';
 // The terminal (xterm.js) is loaded only when its tab is opened.
 const ProjectTerminal = lazy(() => import('./Terminal'));
 
@@ -408,7 +410,7 @@ export default function App() {
     setControlBusy('auto-deploy');
     try {
       await apiFetch(`/api/v1/projects/${projectId}/auto-deploy`, { method: 'POST', body: JSON.stringify({ enabled }) });
-      setNotice(enabled ? 'Deploy otomatis menyala. Push berikutnya langsung di-deploy.' : 'Deploy otomatis mati. Klik Deploy ulang untuk men-deploy commit terbaru.');
+      setNotice(enabled ? 'Deploy otomatis menyala. Push berikutnya langsung di-deploy.' : 'Deploy otomatis mati. Commit terbaru hanya di-deploy lewat tombol di halaman project.');
       await loadDashboardData(projectId);
     } catch (e) {
       setError((e as Error).message);
@@ -688,7 +690,9 @@ export default function App() {
                           </td>
                           <td className="actions">
                             {p.repo_full_name && (
-                              <button className="nav-btn bordered small" onClick={(e) => { e.stopPropagation(); void redeploy(p.id); }}>Deploy ulang</button>
+                              p.build_mode === 'github'
+                                ? <a className="nav-btn bordered small" href={githubRunURL(p)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Build di GitHub</a>
+                                : <button className="nav-btn bordered small" onClick={(e) => { e.stopPropagation(); void redeploy(p.id); }}>Deploy ulang</button>
                             )}
                           </td>
                         </tr>
@@ -756,9 +760,11 @@ export default function App() {
                     {controlBusy === 'start' ? 'Menjalankan…' : 'Jalankan'}
                   </button>
                 )}
-                {selectedProject.repo_full_name && (
+                {selectedProject.repo_full_name && (selectedProject.build_mode === 'github' ? (
+                  <a className="nav-btn bordered" href={githubRunURL(selectedProject)} target="_blank" rel="noreferrer" title="Klik Run workflow di GitHub untuk build dan deploy commit terbaru">Build di GitHub</a>
+                ) : (
                   <button className="primary" onClick={() => void redeploy(selectedProject.id)}>Deploy ulang</button>
-                )}
+                ))}
               </div>
             </div>
             <div className="project-meta">
@@ -800,7 +806,7 @@ export default function App() {
                 <div className="card">
                   <h3>Riwayat rilis</h3>
                   {deployments.length === 0 ? (
-                    <p className="muted">Belum ada deployment. {selectedProject.auto_deploy === false ? 'Klik Deploy ulang.' : <>Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</>}</p>
+                    <p className="muted">Belum ada deployment. {selectedProject.build_mode === 'github' ? 'Klik Build di GitHub, lalu Run workflow.' : selectedProject.auto_deploy === false ? 'Klik Deploy ulang.' : <>Push ke <code>{selectedProject.branch}</code> atau klik Deploy ulang.</>}</p>
                   ) : (
                     <div className="rail" ref={railRef}>
                       {deployments.slice(0, 8).reverse().map((d) => {
@@ -824,6 +830,9 @@ export default function App() {
                     <p className="small" style={{ color: 'var(--danger)', marginBottom: 0 }}>Deploy terakhir gagal: {deployments[0].error_message}</p>
                   )}
                 </div>
+                {selectedProject.repo_full_name && (
+                  <BuildPlace key={`build-${selectedProject.id}`} project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
+                )}
                 <BuildSettings project={selectedProject} onSaved={() => loadDashboardData(selectedProject.id)} />
                 {isServerOwner && (
                   <DeleteProject
@@ -859,7 +868,7 @@ export default function App() {
                         </td>
                         <td data-label="Pemicu">{triggerLabel(d.trigger_type)}</td>
                         <td data-label="Status">
-                          <span className={`badge ${statusBadge(d.status)}`}>{isRunning(d) && d.status !== 'QUEUED' ? stepLabel(d) : statusText(d.status)}</span>
+                          <span className={`badge ${statusBadge(d.status)}`}>{isWaitingForGitHub(d) ? 'Build di GitHub' : isRunning(d) && d.status !== 'QUEUED' ? stepLabel(d) : statusText(d.status)}</span>
                           {d.error_message && <div className="muted small" style={{ marginTop: 4 }}>{d.error_message}</div>}
                         </td>
                         <td className="muted small hide-sm">{timeAgo(d.started_at)}</td>

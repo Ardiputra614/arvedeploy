@@ -190,6 +190,7 @@ func (m *MemoryStore) CreateProject(_ context.Context, p *models.Project) error 
 		}
 	}
 	p.AutoDeploy = true
+	p.BuildMode = models.BuildModeServer
 	m.projects[p.ID] = *p
 	return nil
 }
@@ -204,6 +205,7 @@ func (m *MemoryStore) UpdateProject(_ context.Context, p *models.Project) error 
 	updated := *p
 	updated.Maintenance = current.Maintenance
 	updated.AutoDeploy = current.AutoDeploy
+	updated.BuildMode = current.BuildMode
 	m.projects[p.ID] = updated
 	return nil
 }

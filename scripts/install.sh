@@ -879,7 +879,7 @@ fi
 # files left by an older version become root's.
 sudoers_tmp="$(mktemp)"
 cat > "${sudoers_tmp}" <<EOF
-arvedeploy ALL=(root) NOPASSWD: /opt/arvedeploy/arvedeploy-api nginx-site, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
+arvedeploy ALL=(root) NOPASSWD: /opt/arvedeploy/arvedeploy-api nginx-site, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} ensure-version *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
 EOF
 # Check before installing: a broken file would disable sudo for the services.
 visudo -cf "${sudoers_tmp}" >/dev/null

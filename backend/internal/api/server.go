@@ -69,6 +69,12 @@ type Server struct {
 	// GitHubLogin is nil unless ARVEDEPLOY_GITHUB_CLIENT_ID is configured.
 	GitHubLogin *github.Login
 	DeviceLimit *RateLimiter
+	// GitHubActions verifies the identity tokens of GitHub Actions jobs and
+	// Versions chooses the toolchains they build with; ciMu serialises opening
+	// a deployment that waits for such a build.
+	GitHubActions *github.ActionsVerifier
+	Versions      *runtimever.Resolver
+	ciMu          sync.Mutex
 	// ApplyGitHubApp stores a GitHub App created from the dashboard and
 	// restarts the services; nil uses the root helper arvedeploy-github.
 	ApplyGitHubApp func(ctx context.Context, input []byte) error
@@ -229,7 +235,9 @@ func NewServer(cfg *config.Config, st store.Store, metrics admission.MetricsProv
 			RuntimeBin:  cfg.RuntimeBin,
 			RunSudo:     cfg.RuntimeUseSudo,
 		},
-		GitHub: github.New(cfg.GitHubAPIURL),
+		GitHub:        github.New(cfg.GitHubAPIURL),
+		GitHubActions: &github.ActionsVerifier{},
+		Versions:      &runtimever.Resolver{},
 	}, nil
 }
 
@@ -295,6 +303,8 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/projects/{id}/start", s.requireAuth(s.handleProjectControl("start")))
 	mux.HandleFunc("POST /api/v1/projects/{id}/maintenance", s.requireAuth(s.handleProjectMaintenance))
 	mux.HandleFunc("POST /api/v1/projects/{id}/auto-deploy", s.requireAuth(s.handleProjectAutoDeploy))
+	mux.HandleFunc("POST /api/v1/projects/{id}/build-mode", s.requireAuth(s.handleProjectBuildMode))
+	mux.HandleFunc("GET /api/v1/projects/{id}/github-build", s.requireAuth(s.handleGetGitHubBuild))
 	mux.HandleFunc("GET /api/v1/projects/{id}/app-logs", s.requireAuth(s.handleAppLogs))
 	mux.HandleFunc("GET /api/v1/projects/{id}/terminal", s.requireAuth(s.handleTerminal))
 	mux.HandleFunc("GET /api/v1/projects/{id}/files", s.requireAuth(s.handleListFiles))
@@ -310,6 +320,12 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/v1/webhooks/github", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /api/v1/webhooks/github/{installation_id}", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /api/v1/artifacts", s.requireAuth(s.handleUploadArtifact))
+
+	// Called by GitHub Actions with a signed GitHub identity token (ci.go).
+	mux.HandleFunc("POST /api/v1/ci/{id}/start", s.handleCIStart)
+	mux.HandleFunc("POST /api/v1/ci/{id}/plan", s.handleCIPlan)
+	mux.HandleFunc("POST /api/v1/ci/{id}/artifact", s.handleCIArtifact)
+	mux.HandleFunc("POST /api/v1/ci/{id}/failed", s.handleCIFailed)
 
 	mux.HandleFunc("GET /api/v1/github/connection", s.requireAuth(s.handleGetGitHubConnection))
 	mux.HandleFunc("POST /api/v1/github/connection", s.requireAuth(s.handleConnectGitHub))
@@ -764,7 +780,8 @@ func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if _, err := s.Store.GetProject(r.Context(), id); err != nil {
+	proj, err := s.Store.GetProject(r.Context(), id)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "project not found")
 		return
 	}
@@ -783,6 +800,15 @@ func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request)
 	if req.ArtifactDigest != "" && !digestRegex.MatchString(req.ArtifactDigest) {
 		writeError(w, http.StatusBadRequest, "artifact_digest must be a 64-character hex SHA-256")
 		return
+	}
+	if proj.BuildMode == models.BuildModeGitHub {
+		// Nothing is built here, so only a commit whose build is already on
+		// this server (uploaded, or left by a failed deployment) can deploy.
+		staged := filepath.Join(s.Cfg.ReleasesDir, id, "staging", strings.ToLower(req.CommitSHA), "manifest.json")
+		if _, err := os.Stat(staged); !commitSHARegex.MatchString(req.CommitSHA) || err != nil {
+			writeError(w, http.StatusConflict, "project ini di-build di GitHub; jalankan workflow ARVEDEPLOY di tab Actions repository")
+			return
+		}
 	}
 	if err := s.checkQueueCapacity(r.Context(), id, true); err != nil {
 		writeError(w, http.StatusTooManyRequests, err.Error())
@@ -1668,6 +1694,20 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 		if existing, err := s.Store.GetDeploymentByDeliveryID(r.Context(), proj.ID, deliveryID); err == nil {
 			duplicates = append(duplicates, existing.ID)
+			continue
+		}
+		if proj.BuildMode == models.BuildModeGitHub {
+			if skipActions.MatchString(payload.HeadCommit.Message) {
+				autoOff++
+				continue
+			}
+			dep, err := s.expectGitHubBuild(r.Context(), proj, deliveryID, payload.After, commitTitle(payload.HeadCommit.Message))
+			if err != nil {
+				s.Logger.Error("webhook deployment for GitHub build failed", "project", proj.ID, "error", err)
+				failed = true
+				continue
+			}
+			accepted = append(accepted, dep)
 			continue
 		}
 		// Newer pushes supersede queued ones, so only the global bound applies.

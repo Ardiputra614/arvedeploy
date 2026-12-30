@@ -46,9 +46,13 @@ type Worker struct {
 	Health    HealthChecker
 	Switcher  TrafficSwitcher
 	Builder   SourceBuilder
-	DataDir   string
-	MasterKey []byte
-	Logger    *slog.Logger
+	// EnsureToolchain installs the Node.js or PHP an app built on GitHub runs
+	// with ("" is the pinned version); a build on this server installs it
+	// itself. Nil skips it.
+	EnsureToolchain func(ctx context.Context, name, version string) error
+	DataDir         string
+	MasterKey       []byte
+	Logger          *slog.Logger
 	// DrainTimeout keeps the previous native process running after traffic
 	// moved to the new release so requests already proxied to it can finish.
 	DrainTimeout time.Duration
@@ -196,7 +200,11 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	if !proj.Preset.Supported() {
 		return failDeployment("runtime preset is not supported by the deployment worker yet", fmt.Errorf("%s requires runtime start/switch support", proj.Preset))
 	}
+	onGitHub := proj.BuildMode == models.BuildModeGitHub
 	if dep.CommitSHA == "" || dep.CommitSHA == "manual-trigger" {
+		if onGitHub {
+			return failDeployment("project ini di-build di GitHub", errors.New("jalankan workflow ARVEDEPLOY di tab Actions repository"))
+		}
 		if proj.RepoFullName == "" || w.Builder == nil {
 			return failDeployment("deployment has no commit/artifact to materialize", errors.New("missing commit sha"))
 		}
@@ -222,10 +230,13 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 		// A build left from an earlier attempt at this commit (a failed
 		// deployment keeps its staging) was made with other build settings,
 		// such as another Go package or frontend folder. Build again.
-		logStep("info", "Build settings changed since this commit was last built; building again")
+		logStep("info", "Build settings changed since this commit was last built; it must be built again")
 		stagedErr = errStagedSettingsChanged
 	}
-	needsSource := proj.RepoFullName != "" && (stagedErr != nil || dep.TriggerType == "github_webhook")
+	if onGitHub && stagedErr != nil {
+		return failDeployment("hasil build GitHub untuk commit ini tidak bisa dipakai; jalankan lagi workflow ARVEDEPLOY di GitHub", stagedErr)
+	}
+	needsSource := !onGitHub && proj.RepoFullName != "" && (stagedErr != nil || dep.TriggerType == "github_webhook")
 	if needsSource {
 		if w.Builder == nil {
 			return failDeployment("source builds are disabled", errors.New("build runner is not configured"))
@@ -253,6 +264,12 @@ func (w *Worker) executePipeline(ctx context.Context, proj *models.Project, dep 
 	entrypoint := ""
 	if stagedErr == nil {
 		entrypoint = staged.Entrypoint
+		if staged.RuntimeTool != "" && w.EnsureToolchain != nil {
+			logStep("info", strings.TrimSpace(fmt.Sprintf("Checking runtime toolchain %s %s", staged.RuntimeTool, staged.RuntimeVersion)))
+			if err := w.EnsureToolchain(ctx, staged.RuntimeTool, staged.RuntimeVersion); err != nil {
+				return failDeployment("install runtime toolchain", err)
+			}
+		}
 	}
 
 	setPhase(models.PhaseStart)

@@ -1,0 +1,46 @@
+# Dibuat oleh ARVEDEPLOY untuk project @@SLUG@@. Tidak berisi rahasia.
+# GitHub membangun commit ini, lalu mengirim hasilnya ke panel ARVEDEPLOY.
+# Jangan diubah di sini: ubah pengaturan build di panel.
+name: ARVEDEPLOY @@SLUG@@
+
+on:
+  push:
+    branches: ["@@BRANCH@@"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # bukti identitas untuk panel, berlaku beberapa menit
+
+concurrency:
+  group: arvedeploy-@@SLUG@@
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: @@RUNNER@@
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build dan kirim ke ARVEDEPLOY
+        shell: bash
+        env:
+          ARVEDEPLOY_URL: "@@URL@@"
+          ARVEDEPLOY_PROJECT: "@@PROJECT@@"
+        run: |
+          kit="$RUNNER_TEMP/arvedeploy"
+          mkdir -p "$kit"
+          token="$(curl -fsS --retry 3 -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=arvedeploy:$ARVEDEPLOY_PROJECT" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)"
+          echo "::add-mask::$token"
+          code="$(curl -sS --retry 3 -o "$kit/kit.tgz" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+            "$ARVEDEPLOY_URL/api/v1/ci/$ARVEDEPLOY_PROJECT/start")" || true
+          if [ "$code" != 200 ]; then
+            echo "::error::Panel ARVEDEPLOY menjawab $code. Lihat pesannya di log."
+            head -c 2000 "$kit/kit.tgz" || true
+            exit 1
+          fi
+          tar -xzf "$kit/kit.tgz" -C "$kit"
+          bash "$kit/run.sh"

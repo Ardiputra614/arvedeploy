@@ -143,10 +143,22 @@ type Project struct {
 	// AutoDeploy deploys the project on every push to Branch. New projects
 	// start with it on; only SetProjectAutoDeploy changes it.
 	AutoDeploy bool `json:"auto_deploy"`
+	// BuildMode says where pushes are built: BuildModeServer or
+	// BuildModeGitHub. Only SetProjectBuildMode changes it.
+	BuildMode string `json:"build_mode"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Where a project is built.
+const (
+	// BuildModeServer checks out and builds the repository on this server.
+	BuildModeServer = "server"
+	// BuildModeGitHub waits for the project's GitHub Actions workflow to send
+	// the finished build; nothing is built on this server.
+	BuildModeGitHub = "github"
+)
 
 // GitHubConnection stores an encrypted GitHub token used to clone private
 // repositories and list repositories/branches. The plaintext token is never
@@ -233,6 +245,9 @@ type Deployment struct {
 // Deployment phases, in the order a deployment goes through them. A
 // deployment that reuses an already built artifact skips checkout and build.
 const (
+	// PhaseGitHubBuild is a QUEUED deployment without a job: it waits for
+	// GitHub Actions to send the finished build.
+	PhaseGitHubBuild = "github_build"
 	PhasePrepare     = "prepare"
 	PhaseCheckout    = "checkout"
 	PhaseBuild       = "build"
