@@ -5,6 +5,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): jeda saat pindah project di panel
+- Project yang diklik langsung tampil. Panel hanya memuat ulang data project
+  itu, tidak lagi menunggu data semua project. Refresh berkala juga lebih ringan.
+- Variabel environment satu project tidak lagi sempat tampil di project lain,
+  dan refresh berkala tidak memindahkan project yang sedang dibuka.
+  Perlu `sudo arvedeploy update`.
+
 ### Fixed (2026-12): deploy gagal setelah Nginx di-restart
 - Pindah traffic, rollback, dan mode maintenance tidak lagi gagal dengan
   `/run/nginx.pid ... Read-only file system`. Helper menjalankan `nginx -t` di
