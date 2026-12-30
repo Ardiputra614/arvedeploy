@@ -199,10 +199,14 @@ type CommandRunner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
+	return runCommand(ctx, strings.Join(append([]string{name}, args...), " "), name, args...)
+}
+
+// runCommand runs name and names it label in the error.
+func runCommand(ctx context.Context, label, name string, args ...string) error {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s %v failed: %w: %s", name, args, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s failed: %w: %s", label, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

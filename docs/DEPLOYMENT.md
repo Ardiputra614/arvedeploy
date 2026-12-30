@@ -136,6 +136,10 @@ Setiap project mendefinisikan path, expected status, timeout, interval, dan
 jumlah percobaan. Check dilakukan dari VPS ke candidate sebelum traffic switch.
 Setelah switch, lakukan smoke test melalui Nginx.
 
+Bila log deploy berisi `open() "/run/nginx.pid" failed (30: Read-only file
+system)`, server memakai versi lama yang gagal setelah Nginx di-restart.
+Jalankan `sudo arvedeploy update`, lalu deploy ulang.
+
 Worker mencoba health check sampai 30 kali dengan jeda 1 detik. Path `/` hanya
 membuktikan aplikasi menjawab (status di bawah 500 dianggap lolos). Pilih path
 yang ikut memeriksa database dan skema, supaya release yang butuh kolom baru

@@ -200,7 +200,12 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
   Nginx. Helper root ini menerima satu permintaan JSON (project, hostname, port,
   jenis, TLS, maintenance), memeriksa setiap nilai, menyusun sendiri isi
   konfigurasi di `/etc/nginx/arvedeploy.d` (milik root), lalu menjalankan
-  `nginx -t` dan reload, dengan rollback bila gagal.
+  `nginx -t` dan reload, dengan rollback bila gagal. `nginx -t` berjalan sebagai
+  unit systemd singkat tersendiri (`arvedeploy-nginx-check-*`), di luar sandbox
+  API dan worker, karena Nginx perlu membuka berkas PID-nya. Perintahnya tetap
+  dan ditulis di helper; user `arvedeploy` tidak bisa menjalankan `systemd-run`
+  atau `nginx` sendiri. Unit API dan worker tidak lagi punya akses tulis ke
+  `/run/nginx.pid`, `/var/log/nginx`, dan `/var/lib/nginx`.
 - API dan worker tidak punya akses tulis ke `/etc/nginx`, `/etc/letsencrypt`, `/var/lib/letsencrypt`,
   `/var/www/certbot`, atau `/var/log/letsencrypt`. Certbot berjalan sebagai root
   lewat wrapper terbatas.

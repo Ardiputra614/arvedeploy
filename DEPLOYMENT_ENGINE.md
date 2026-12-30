@@ -133,9 +133,8 @@ Bukti test: `backend/internal/api/rollback_test.go` (static + native sukses, rel
 - jika validasi/reload gagal, file config lama dipulihkan;
 - `RemoveSiteConfig` menghapus site dengan rollback serupa;
 - service non-root mengirim permintaan ke helper root `arvedeploy-api nginx-site` lewat `sudo -n` (`backend/internal/nginx/helper.go`); helper memeriksa nilai dan menyusun konfigurasinya sendiri;
-- unit API/worker diberi `ReadWritePaths=/etc/nginx/sites-enabled`.
-
-Belum diuji pada host nginx nyata.
+- unit API/worker diberi `ReadWritePaths=/etc/nginx/arvedeploy.d` (milik root, hanya helper yang menulis);
+- helper menjalankan `nginx -t` lewat `systemd-run` (`backend/internal/nginx/hostrunner.go`), di luar tampilan read-only unit API/worker, sehingga deploy tetap jalan setelah Nginx di-restart. Tanpa systemd, perintahnya dijalankan langsung.
 
 ## Yang belum ada (jangan diklaim selesai)
 

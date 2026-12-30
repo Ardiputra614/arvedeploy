@@ -188,7 +188,9 @@ for _ in $(seq 1 60); do [[ "$(get "${GO_HOST}" 2>/dev/null)" == go-v2 ]] && bre
 [[ "$(get "${GO_HOST}")" == go-v2 ]] || fail "active release was not restarted after worker restart"
 [[ "$(get "${WEB_HOST}")" == static-v2 ]] || fail "static site lost after restart"
 
-log "rollback the Go project to v1"
+log "rollback the Go project to v1, after nginx was restarted under a running worker"
+# nginx gets a new pid file here; the helper must still be able to check nginx.
+systemctl restart nginx
 DEP_V1="$(api_ok GET "/api/v1/projects/${GO_ID}/deployments" | jq -r ".deployments[] | select(.commit_sha == \"${V1}\") | .id" | head -1)"
 api_ok POST "/api/v1/deployments/${DEP_V1}/rollback" >/dev/null
 for _ in $(seq 1 30); do [[ "$(get "${GO_HOST}")" == go-v1 ]] && break; sleep 1; done

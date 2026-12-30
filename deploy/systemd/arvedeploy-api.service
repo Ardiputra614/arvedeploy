@@ -31,10 +31,8 @@ ReadWritePaths=/var/lib/arvedeploy /var/log/arvedeploy /run/arvedeploy /etc/ngin
 # Per-app caches created by the runtime helper (root-owned; the service user
 # cannot write here itself).
 ReadWritePaths=-/var/cache/arvedeploy
-# The helper's "nginx -t" runs inside this unit's read-only view and must open nginx's
-# pid file, logs and temp paths; the unprivileged service user still cannot
-# write them (they are root-owned).
-ReadWritePaths=-/run/nginx.pid -/var/log/nginx -/var/lib/nginx
+# "nginx -t" is not run in this view: the helper starts it as its own systemd
+# unit (see backend/internal/nginx/hostrunner.go).
 
 [Install]
 WantedBy=multi-user.target
