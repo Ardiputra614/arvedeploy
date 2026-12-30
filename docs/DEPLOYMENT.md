@@ -1,7 +1,7 @@
 # Application Deployment Workflow
 
 ## 1. Model build
-ARVEDEPLOY mendukung dua alur:
+ARVEDEPLOY mendukung tiga alur:
 
 1. **Build dari source GitHub** (default bila project punya `repo_full_name`).
    Worker me-resolve commit, menjalankan checkout dan build di sandbox systemd,
@@ -9,7 +9,10 @@ ARVEDEPLOY mendukung dua alur:
 2. **Upload artifact** dari CI eksternal. VPS hanya menerima tar.gz yang sudah
    tervalidasi; source tidak dieksekusi untuk alur ini.
 
-Keduanya berakhir pada kontrak artifact yang sama: manifest, SHA-256, validasi
+3. **Build di GitHub** (dipilih per project, lihat bagian 13). GitHub Actions
+   membangun tiap push dan mengirim hasilnya otomatis; server tidak build.
+
+Semuanya berakhir pada kontrak artifact yang sama: manifest, SHA-256, validasi
 path, materialisasi release immutable, health check, lalu traffic switch.
 
 ## 2. Alur source deploy
@@ -174,5 +177,48 @@ Full E2E (`scripts/ci/full-e2e.sh`) memasang ARVEDEPLOY lewat `install.sh` di
 Ubuntu 24.04, men-deploy Go, static, Next.js, Laravel, dan WordPress dari push
 GitHub, lalu men-deploy ulang tiap jenis di bawah beban terus-menerus tanpa
 request gagal, termasuk simulasi reboot, rollback, backup, firewall, dan panel.
-Yang belum diuji otomatis: HTTPS Let's Encrypt sungguhan, GitHub App asli, dan
-reboot mesin sungguhan.
+Yang belum diuji otomatis: HTTPS Let's Encrypt sungguhan, GitHub App asli,
+reboot mesin sungguhan, dan workflow build di runner GitHub sungguhan (skripnya
+diuji lokal dengan token identitas tiruan).
+
+## 13. Build di GitHub
+Di **Ringkasan > Tempat build**, pilih **GitHub, server terima jadi**, klik
+**Pasang di GitHub**, lalu **Commit changes**. Project lain dan project lama
+tetap build di server sampai diganti sendiri. Kembali ke **Server ini** kapan
+saja; hapus berkas workflow-nya supaya menit GitHub tidak terpakai.
+
+### Alur
+1. Push membuat deployment yang menunggu (`QUEUED`, tahap `github_build`).
+   Bila berkas workflow belum ada di commit itu, deployment langsung gagal
+   dengan petunjuknya. Commit dengan `[skip ci]` diabaikan, sama seperti GitHub.
+2. Workflow `.github/workflows/arvedeploy-<slug>.yml` checkout commit itu dan
+   meminta bahan build ke panel (`POST /api/v1/ci/{id}/start`): helper
+   `arvedeploy-build` dan `arvedeploy-toolchain` milik server ini, pengaturan
+   build, dan variabel build. Jadi hasilnya sama dengan build di server, dan
+   mengubah pengaturan build tidak perlu mengubah workflow (kecuali branch).
+3. Panel memilih versi Go/Node.js/PHP (`/plan`) dengan aturan yang sama.
+4. Hasilnya dikirim (`/artifact`), dicek SHA-256, isi, dan kelengkapannya,
+   lalu deployment masuk antrean biasa: health check dulu, baru pindah traffic.
+5. Build gagal dilaporkan (`/failed`) bersama akhir log-nya. Bila tidak ada
+   kabar dalam 45 menit, deployment ditandai gagal.
+
+Push yang lebih baru membatalkan yang lebih lama. Deployment yang dihentikan
+di panel tidak menerima hasil lagi, walau build di GitHub sempat selesai.
+
+### Deploy manual dan Environment
+Tombol **Build di GitHub** membuka halaman workflow; klik **Run workflow**.
+Untuk sekadar menerapkan Environment runtime yang baru, pakai **Restart**.
+
+Variabel yang ikut ke build: scope `build`, dan variabel runtime yang memang
+publik menurut namanya (`NEXT_PUBLIC_`, `NUXT_PUBLIC_`, `PUBLIC_`,
+`EXPO_PUBLIC_`, `VITE_`, `REACT_APP_`, `VUE_APP_`, `GATSBY_`). Variabel runtime
+lain tidak pernah dikirim. Build di server tidak menerima variabel Environment;
+di sana variabel publik tetap dari berkas seperti `.env.production` di repo.
+
+### Batas
+- Panel wajib HTTPS (`sudo arvedeploy panel https DOMAIN`) dan bisa dibuka dari
+  internet.
+- Bila panel lewat Cloudflare: kiriman maksimal 100 MB pada paket gratis, dan
+  `/api/v1/ci/` harus dikecualikan dari Bot Fight Mode atau challenge lain.
+- Runner mengikuti CPU server (amd64/arm64) dan Ubuntu 22.04/24.04.
+- Repo privat memakai menit GitHub Actions akun pemilik repo.

@@ -23,6 +23,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/runtime"
 	"github.com/arvedeploy/arvedeploy/internal/runtimever"
 	"github.com/arvedeploy/arvedeploy/internal/store"
+	"github.com/arvedeploy/arvedeploy/internal/toolchain"
 	"github.com/arvedeploy/arvedeploy/internal/traffic"
 	"github.com/arvedeploy/arvedeploy/internal/worker"
 )
@@ -203,6 +204,8 @@ func main() {
 		MasterKey: masterKey,
 		Logger:    logger,
 
+		EnsureToolchain: (&toolchain.Manager{Sudo: cfg.RuntimeUseSudo}).Ensure,
+
 		DrainTimeout: cfg.DrainTimeout,
 		AutoTLS:      cfg.SSLMode == "auto",
 		CertRoot:     cfg.CertRoot,
@@ -244,6 +247,9 @@ func main() {
 		}
 		if n > 0 {
 			logger.Info("reconciled active releases", "restarted", n)
+		}
+		if _, err := w.ExpireGitHubBuilds(ctx); err != nil {
+			logger.Warn("expire GitHub builds", "error", err)
 		}
 	}
 	reconcile()

@@ -50,6 +50,17 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   `http://` dialihkan tanpa menyentuh panel, kecuali webhook GitHub, dan cookie
   diberi tanda `Secure`.
 - Webhook GitHub dikecualikan dari kode masuk dan diverifikasi HMAC SHA-256.
+- Kiriman build dari GitHub Actions (`/api/v1/ci/`) juga dikecualikan dari kode
+  masuk. Tiap request membawa token identitas (OIDC) yang ditandatangani GitHub
+  (RS256, kunci publik dari `token.actions.githubusercontent.com`) dengan
+  audience `arvedeploy:<project id>`. Panel mencocokkan repository, branch,
+  event (`push`/`workflow_dispatch`), berkas workflow, dan commit. Token untuk
+  mengirim hasil terikat ke SHA-256 berkasnya, jadi tidak bisa dipakai untuk
+  berkas lain. Tidak ada rahasia yang disimpan di GitHub; mematikan akses cukup
+  dengan memilih build di server.
+- Siapa pun yang bisa push ke branch project bisa men-deploy dan membaca
+  variabel scope `build`. Itu sama dengan build di server: kode yang di-deploy
+  memang sudah bisa membaca Environment aplikasinya.
 - Port 80 tanpa domain aplikasi tidak menjawab (`return 444`).
 - Password owner diketik saat instalasi atau dibuat acak, ditampilkan hanya di
   terminal (tidak di log installer), lalu dihapus dari file env setelah akun

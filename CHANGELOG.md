@@ -5,6 +5,18 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): build di GitHub, server terima jadi
+- Kartu **Tempat build** di halaman project: **Server ini** (bawaan, semua
+  project lama) atau **GitHub**. Di mode GitHub, GitHub Actions membangun
+  tiap push dengan cara yang sama seperti server, lalu mengirim hasilnya.
+  Berkas workflow dibuat panel dan dipasang lewat satu tombol.
+- Tidak ada kunci yang disimpan di GitHub: tiap kiriman dibuktikan dengan
+  token identitas GitHub yang berlaku sebentar dan hanya untuk project, repo,
+  branch, workflow, commit, dan berkas itu.
+- Build yang gagal tampil di panel beserta akhir log-nya. Hasil yang tidak
+  datang dalam 45 menit ditandai gagal; rilis aktif tetap jalan.
+- Butuh panel HTTPS dan `sudo arvedeploy update` (migrasi 015).
+
 ### Fixed (2026-12): disk penuh oleh sisa update dan cache build
 - `arvedeploy update` tidak lagi meninggalkan folder unduhan sekitar 100 MB
   di `/tmp`. Sisa lama yang berumur lebih dari sehari ikut dibersihkan.

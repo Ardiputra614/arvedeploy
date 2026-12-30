@@ -82,7 +82,14 @@ export interface Project {
   maintenance?: boolean;
   /** Push to the branch deploys; off means only a manual deploy does. */
   auto_deploy?: boolean;
+  /** Where pushes are built: on this server or by GitHub Actions. */
+  build_mode?: 'server' | 'github';
   created_at?: string;
+}
+
+/** The workflow page on GitHub, where a build can be started by hand. */
+export function githubRunURL(p: Project): string {
+  return `https://github.com/${p.repo_full_name}/actions/workflows/arvedeploy-${p.slug}.yml`;
 }
 
 export interface GitHubConnection {

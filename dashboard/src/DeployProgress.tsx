@@ -26,7 +26,8 @@ export function isRunning(d?: Deployment): boolean {
 
 /** The step a deployment is on, or the step where it stopped. */
 export function deployStep(d: Deployment): string {
-  if (d.status === 'QUEUED') return 'queued';
+  if (d.phase === 'github_build') return 'build';
+  if (d.status === 'QUEUED' && d.phase !== 'prepare') return 'queued';
   if (d.phase && DEPLOY_STEPS.some((s) => s.id === d.phase)) return d.phase;
   return STATUS_STEP[d.status] || 'prepare';
 }
@@ -39,12 +40,18 @@ export function stepLabel(d: Deployment): string {
   return DEPLOY_STEPS[stepIndex(d)].label;
 }
 
+/** Waiting for GitHub Actions to send the finished build. */
+export function isWaitingForGitHub(d: Deployment): boolean {
+  return d.status === 'QUEUED' && d.phase === 'github_build';
+}
+
 export function shortSHA(sha: string): string {
   return /^[0-9a-f]{7,}$/i.test(sha) ? sha.slice(0, 7) : 'manual';
 }
 
 export function triggerLabel(t: string): string {
   if (t === 'github_webhook') return 'git push';
+  if (t === 'github_actions') return 'GitHub Actions';
   if (t === 'manual') return 'manual';
   if (t === 'rollback') return 'rollback';
   return t || 'manual';
@@ -105,7 +112,8 @@ export default function DeployProgress({ deployment: d, repo, onLogs, onStop, on
 
   let title: string;
   if (running) {
-    title = d.status === 'QUEUED' ? 'Deploy menunggu giliran' : `Sedang deploy: ${DEPLOY_STEPS[current].label}`;
+    title = isWaitingForGitHub(d) ? 'Sedang di-build di GitHub'
+      : d.status === 'QUEUED' ? 'Deploy menunggu giliran' : `Sedang deploy: ${DEPLOY_STEPS[current].label}`;
   } else {
     title = FINAL_TEXT[d.status] || d.status;
     if (d.status === 'FAILED') title += ` saat ${DEPLOY_STEPS[current].label}`;
@@ -125,6 +133,7 @@ export default function DeployProgress({ deployment: d, repo, onLogs, onStop, on
           </div>
         </div>
         <div className="row">
+          {repo && isWaitingForGitHub(d) && <a className="nav-btn bordered small" href={`https://github.com/${repo}/actions`} target="_blank" rel="noreferrer">Lihat di GitHub</a>}
           <button className="nav-btn bordered small" onClick={onLogs}>Lihat log</button>
           {running && onStop && <button className="danger small" onClick={onStop}>Stop</button>}
           {!running && onDismiss && <button className="nav-btn small" onClick={onDismiss} aria-label="Tutup">Tutup</button>}
@@ -157,7 +166,7 @@ export function DeployPill({ deployment: d }: { deployment: Deployment }) {
   const pct = Math.round((100 * (i + 0.5)) / DEPLOY_STEPS.length);
   return (
     <span className="deploy-pill" title={`${stepLabel(d)} (${i + 1} dari ${DEPLOY_STEPS.length})`}>
-      <span className="badge warn pulse">{d.status === 'QUEUED' ? 'Antre' : stepLabel(d)}</span>
+      <span className="badge warn pulse">{isWaitingForGitHub(d) ? 'Build di GitHub' : d.status === 'QUEUED' ? 'Antre' : stepLabel(d)}</span>
       <span className="deploy-mini" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
     </span>
   );

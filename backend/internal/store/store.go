@@ -54,6 +54,8 @@ type Store interface {
 	SetProjectMaintenance(ctx context.Context, id string, on bool) error
 	// SetProjectAutoDeploy turns deploy-on-push on or off.
 	SetProjectAutoDeploy(ctx context.Context, id string, on bool) error
+	// SetProjectBuildMode sets where the project is built.
+	SetProjectBuildMode(ctx context.Context, id, mode string) error
 
 	// GitHub connection (token encrypted with the control-plane master key)
 	SaveGitHubConnection(ctx context.Context, c *models.GitHubConnection) error
@@ -91,6 +93,15 @@ type Store interface {
 	UpdateDeployment(ctx context.Context, d *models.Deployment) error
 	// SetDeploymentPhase records the step a running deployment is on.
 	SetDeploymentPhase(ctx context.Context, id, phase string) error
+	// A deployment waiting for GitHub Actions is QUEUED on PhaseGitHubBuild.
+	// ClaimWaitingBuild ends the wait when the build arrived and
+	// EndWaitingBuild when it will not. Both are atomic and return false when
+	// the deployment is no longer waiting (stopped, superseded, timed out).
+	ClaimWaitingBuild(ctx context.Context, id, digest string) (bool, error)
+	EndWaitingBuild(ctx context.Context, id string, status models.DeploymentStatus, message string) (bool, error)
+	// ExpireWaitingBuilds fails the builds that have been waited for since
+	// before the given time and returns them.
+	ExpireWaitingBuilds(ctx context.Context, before time.Time, message string) ([]models.Deployment, error)
 	// LatestDeployments returns the newest deployment of every project.
 	LatestDeployments(ctx context.Context) ([]models.Deployment, error)
 	AppendDeploymentLog(ctx context.Context, log *models.DeploymentLog) error

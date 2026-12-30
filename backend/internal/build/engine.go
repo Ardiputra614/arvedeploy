@@ -272,14 +272,12 @@ func (e *Engine) Build(ctx context.Context, project *models.Project, commitSHA s
 		}
 		entrypoint = "start"
 	case models.PresetLaravel:
-		if err := stageAssembledApp(workspace, unpacked, "Laravel",
-			[]string{"start", "artisan", "vendor/autoload.php", "public/index.php", ".arvedeploy-Caddyfile"}); err != nil {
+		if err := stageAssembledApp(workspace, unpacked, "Laravel", appFiles[models.PresetLaravel]); err != nil {
 			return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, err
 		}
 		entrypoint = "start"
 	case models.PresetWordPress:
-		if err := stageAssembledApp(workspace, unpacked, "WordPress",
-			[]string{"start", "wp-load.php", "wp-config.php", "arvedeploy-health.php", ".arvedeploy-Caddyfile"}); err != nil {
+		if err := stageAssembledApp(workspace, unpacked, "WordPress", appFiles[models.PresetWordPress]); err != nil {
 			return &Result{CommitSHA: commitSHA, Log: logBuf.String()}, err
 		}
 		entrypoint = "start"
@@ -388,10 +386,54 @@ func (e *Engine) stageGoBinary(workspace, unpacked string) error {
 	return nil
 }
 
+// appFiles are the regular files the build output of a preset must hold.
+var appFiles = map[models.RuntimePreset][]string{
+	models.PresetReactStatic: {"index.html"},
+	models.PresetGoBinary:    {"app"},
+	models.PresetNextJSNode:  {"server.js", "start"},
+	models.PresetLaravel:     {"start", "artisan", "vendor/autoload.php", "public/index.php", ".arvedeploy-Caddyfile"},
+	models.PresetWordPress:   {"start", "wp-load.php", "wp-config.php", "arvedeploy-health.php", ".arvedeploy-Caddyfile"},
+}
+
+// Entrypoint is the executable a preset's build output starts with, or ""
+// for static files.
+func Entrypoint(preset models.RuntimePreset) string {
+	switch preset {
+	case models.PresetGoBinary:
+		return "app"
+	case models.PresetNextJSNode, models.PresetLaravel, models.PresetWordPress:
+		return "start"
+	}
+	return ""
+}
+
+// CheckOutput checks that an extracted build made elsewhere (GitHub Actions)
+// is complete for the project's preset, like the checks a build on this
+// server passes before it is staged.
+func CheckOutput(project *models.Project, dir string) error {
+	required, ok := appFiles[project.Preset]
+	if !ok {
+		return fmt.Errorf("preset %s cannot be built from source", project.Preset)
+	}
+	if project.Preset == models.PresetGoBinary && project.OutputDir != "" {
+		required = append([]string{"public/index.html"}, required...)
+	}
+	for _, name := range required {
+		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			return fmt.Errorf("build output is missing %s", name)
+		}
+		if name == Entrypoint(project.Preset) && fi.Mode().Perm()&0o111 == 0 {
+			return fmt.Errorf("build output %s is not executable", name)
+		}
+	}
+	return nil
+}
+
 // stageNextJS copies the assembled Next.js standalone app (out/app, built by
 // the helper with server.js and the fixed "start" launcher) into staging.
 func (e *Engine) stageNextJS(workspace, unpacked string) error {
-	return stageAssembledApp(workspace, unpacked, "Next.js", []string{"server.js", "start"})
+	return stageAssembledApp(workspace, unpacked, "Next.js", appFiles[models.PresetNextJSNode])
 }
 
 // stageAssembledApp copies an app assembled by the build helper (out/app)

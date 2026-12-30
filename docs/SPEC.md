@@ -70,6 +70,9 @@ POST   /api/v1/deployments/{id}/rollback
 POST   /api/v1/deployments/{id}/cancel
 POST   /api/v1/projects/{id}/domains
 POST   /api/v1/webhooks/github/{installation_id}
+POST   /api/v1/ci/{project_id}/start|plan|artifact|failed   # token identitas GitHub Actions
+POST   /api/v1/projects/{id}/build-mode
+GET    /api/v1/projects/{id}/github-build
 POST   /api/v1/artifacts
 GET    /api/v1/projects/{id}/env
 PUT    /api/v1/projects/{id}/env/{key}
@@ -79,9 +82,9 @@ GET    /api/v1/projects/{id}/health
 GET    /api/v1/deployments/{id}/stream
 GET    /api/v1/deployments/latest
 ```
-Endpoint `env` hanya mengembalikan nilai masked. Endpoint `stream` adalah SSE dengan `Last-Event-ID`. Endpoint `latest` mengembalikan deployment terbaru tiap project yang boleh dibaca user, termasuk `phase` (`prepare`, `checkout`, `build`, `start`, `health_check`, `switch`, `verify`; tetap di tahap tempat deploy gagal) dan `commit_message` (baris pertama pesan commit dari push GitHub); dashboard memakainya untuk progres langsung.
+Endpoint `env` hanya mengembalikan nilai masked. Endpoint `stream` adalah SSE dengan `Last-Event-ID`. Endpoint `latest` mengembalikan deployment terbaru tiap project yang boleh dibaca user, termasuk `phase` (`github_build`, `prepare`, `checkout`, `build`, `start`, `health_check`, `switch`, `verify`; tetap di tahap tempat deploy gagal) dan `commit_message` (baris pertama pesan commit dari push GitHub); dashboard memakainya untuk progres langsung.
 ```
-Semua endpoint wajib autentikasi, authorization per resource, validasi input, rate limit yang sesuai, dan response error konsisten. Webhook menggunakan signature provider, bukan session login.
+Semua endpoint wajib autentikasi, authorization per resource, validasi input, rate limit yang sesuai, dan response error konsisten. Webhook menggunakan signature provider dan `/ci/` token identitas GitHub Actions, bukan session login.
 
 ## 6. Artifact contract
 Manifest minimal:

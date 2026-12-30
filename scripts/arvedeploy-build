@@ -246,9 +246,14 @@ run_git() {
 }
 
 run_sandbox() {
-  # Direct execution is a test-only escape hatch and is never honoured as root;
-  # repository code must always run inside the systemd sandbox in production.
+  # Direct execution is for tests and for GitHub Actions runners, which are
+  # thrown away after one build. It is never honoured as root; on a server
+  # repository code must always run inside the systemd sandbox.
   if [ "${ARVEDEPLOY_BUILD_DIRECT:-0}" = "1" ] && [ "$(id -u)" -ne 0 ]; then
+    # Build variables from the dashboard (a file of export lines).
+    if [ -n "${ARVEDEPLOY_BUILD_ENV_FILE:-}" ]; then
+      set -- /bin/sh -c '. "$0" && exec "$@"' "${ARVEDEPLOY_BUILD_ENV_FILE}" "$@"
+    fi
     set +e
     (
       cd "${WORKSPACE}"

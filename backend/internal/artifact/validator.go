@@ -32,6 +32,7 @@ var (
 	ErrInvalidManifest = errors.New("invalid artifact manifest")
 	sha256HexRegex     = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 	commitSHARegex     = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
+	runtimeVerRegex    = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
 	projectIDRegex     = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 )
 
@@ -56,6 +57,11 @@ type Manifest struct {
 	// package, frontend folder) for artifacts built from source, so a staged
 	// build is not reused after those settings change.
 	BuildSettings string `json:"build_settings,omitempty"`
+	// RuntimeTool (node or php) and RuntimeVersion name the toolchain the app
+	// needs to run when it was built elsewhere, so the worker can install it
+	// first. An empty version is the server's pinned one.
+	RuntimeTool    string `json:"runtime_tool,omitempty"`
+	RuntimeVersion string `json:"runtime_version,omitempty"`
 }
 
 // UploadedMarker is written next to manifest.json when an artifact was
@@ -90,6 +96,14 @@ func ParseAndValidateManifest(data []byte, expectedProjectID string) (*Manifest,
 	}
 	if filepath.IsAbs(m.Entrypoint) || strings.Contains(m.Entrypoint, "..") {
 		return nil, fmt.Errorf("%w: entrypoint must be relative to release root", ErrInvalidManifest)
+	}
+	switch m.RuntimeTool {
+	case "", "node", "php":
+	default:
+		return nil, fmt.Errorf("%w: invalid runtime_tool", ErrInvalidManifest)
+	}
+	if m.RuntimeVersion != "" && (m.RuntimeTool == "" || !runtimeVerRegex.MatchString(m.RuntimeVersion)) {
+		return nil, fmt.Errorf("%w: invalid runtime_version", ErrInvalidManifest)
 	}
 	return &m, nil
 }
