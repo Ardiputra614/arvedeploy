@@ -19,6 +19,6 @@ func nginxSiteCommand(in io.Reader) error {
 		SitesDir:    "/etc/nginx/arvedeploy.d",
 		ReleasesDir: "/var/lib/arvedeploy/releases",
 		CertRoot:    "/etc/letsencrypt/live",
-		Runner:      nginx.ExecRunner{},
+		Runner:      nginx.HostRunner{},
 	})
 }

@@ -5,6 +5,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): deploy gagal setelah Nginx di-restart
+- Pindah traffic, rollback, dan mode maintenance tidak lagi gagal dengan
+  `/run/nginx.pid ... Read-only file system`. Helper menjalankan `nginx -t` di
+  luar sandbox API dan worker, dan akses tulis layanan itu ke berkas Nginx
+  dihapus. Perlu `sudo arvedeploy update`.
+
 ### Added (2026-12): build di GitHub, server terima jadi
 - Kartu **Tempat build** di halaman project: **Server ini** (bawaan, semua
   project lama) atau **GitHub**. Di mode GitHub, GitHub Actions membangun
