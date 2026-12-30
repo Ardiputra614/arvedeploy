@@ -443,8 +443,14 @@ cmd_restore() {
 
 cmd_update() {
   local ref="${1:-main}" dir
+  # Older versions left their download behind on every update.
+  find /tmp -maxdepth 1 -type d -name 'arvedeploy-update.??????' -uid "$(id -u)" -mmin +1440 \
+    -exec rm -rf -- {} + 2>/dev/null || true
   dir="$(mktemp -d /tmp/arvedeploy-update.XXXXXX)"
-  trap 'rm -rf "${dir}"' EXIT
+  # Expand now: the EXIT trap runs after this function returned, when the
+  # local variable no longer exists.
+  # shellcheck disable=SC2064
+  trap "rm -rf -- '${dir}'" EXIT
   echo "Downloading ARVEDEPLOY (${ref}) ..."
   git clone -q --depth 1 --branch "${ref}" "${REPO_URL}" "${dir}" || fail "could not download ${REPO_URL} (${ref})"
   bash "${dir}/scripts/install.sh" --yes
@@ -470,7 +476,8 @@ cmd_uninstall() {
   # The uninstaller deletes ${SHARE_DIR} and this command; run it from a copy.
   script="$(mktemp /tmp/arvedeploy-uninstall.XXXXXX)"
   cp "${SHARE_DIR}/uninstall.sh" "${script}"
-  trap 'rm -f "${script}"' EXIT
+  # shellcheck disable=SC2064 # expand now, see cmd_update
+  trap "rm -f -- '${script}'" EXIT
   bash "${script}" ${purge} < /dev/tty
 }
 

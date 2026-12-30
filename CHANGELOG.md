@@ -5,6 +5,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): disk penuh oleh sisa update dan cache build
+- `arvedeploy update` tidak lagi meninggalkan folder unduhan sekitar 100 MB
+  di `/tmp`. Sisa lama yang berumur lebih dari sehari ikut dibersihkan.
+- Batas cache build turun dari 4 GB menjadi 1 GB per project. Deploy pertama
+  setelah cache dikosongkan lebih lama. Perlu `sudo arvedeploy update`.
+
 ### Added (2026-12): IP asli pengunjung di belakang Cloudflare
 - Nginx mengambil IP pengunjung dari `CF-Connecting-IP`, hanya untuk koneksi
   dari rentang IP resmi Cloudflare. Aplikasi, log, dan pembatasan login panel

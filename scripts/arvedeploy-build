@@ -179,7 +179,7 @@ prepare_workspace() {
 # bind-mounted at <workspace>/.cache, so the environment the build sees is
 # unchanged. Each project has its own directory and the sandbox hides every
 # other one, so projects never share or see each other's cache.
-BUILD_CACHE_MAX_MB="${ARVEDEPLOY_BUILD_CACHE_MAX_MB:-4096}"
+BUILD_CACHE_MAX_MB="${ARVEDEPLOY_BUILD_CACHE_MAX_MB:-1024}"
 BUILD_CACHE=""
 setup_build_cache() {
   BUILD_CACHE=""
@@ -191,7 +191,7 @@ setup_build_cache() {
     rm -f -- "${cache}"
   fi
   mkdir -p "${cache}"
-  case "${BUILD_CACHE_MAX_MB}" in ''|*[!0-9]*) BUILD_CACHE_MAX_MB=4096 ;; esac
+  case "${BUILD_CACHE_MAX_MB}" in ''|*[!0-9]*) BUILD_CACHE_MAX_MB=1024 ;; esac
   size_mb="$(du -sm "${cache}" 2>/dev/null | cut -f1)"
   case "${size_mb}" in ''|*[!0-9]*) size_mb=0 ;; esac
   if [ "${size_mb}" -gt "${BUILD_CACHE_MAX_MB}" ]; then
