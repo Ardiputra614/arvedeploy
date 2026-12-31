@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -86,14 +87,18 @@ func parseTunnelToken(token string) (Tunnel, bool) {
 	return Tunnel{Account: t.Account, ID: t.Tunnel}, true
 }
 
+// NotThere is what Lookup answers for a name that does not exist (yet).
+const NotThere = "none"
+
 // Lookup asks the domain's own name servers for host. A record made a moment
-// ago is there at once, while this server's resolver may remember for half an
-// hour that the name did not exist.
+// ago is there within seconds, while this server's resolver may remember for
+// half an hour that the name did not exist. Empty means they could not be
+// asked.
 func Lookup(ctx context.Context, host string) string {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
 	_, parent, ok := strings.Cut(host, ".")
 	for ok && strings.Contains(parent, ".") {
-		ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		defer cancel()
 		// Never ask for host itself here: that is the answer being remembered.
 		servers, err := net.DefaultResolver.LookupNS(ctx, parent)
 		if err != nil || len(servers) == 0 {
@@ -104,9 +109,13 @@ func Lookup(ctx context.Context, host string) string {
 			d := net.Dialer{Timeout: 3 * time.Second}
 			return d.DialContext(ctx, network, net.JoinHostPort(strings.TrimSuffix(servers[0].Host, "."), "53"))
 		}}
-		addrs, _ := direct.LookupIP(ctx, "ip4", host+".")
-		if len(addrs) > 0 {
+		addrs, err := direct.LookupIP(ctx, "ip4", host+".")
+		var dnsErr *net.DNSError
+		switch {
+		case len(addrs) > 0:
 			return addrs[0].String()
+		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
+			return NotThere
 		}
 		return ""
 	}

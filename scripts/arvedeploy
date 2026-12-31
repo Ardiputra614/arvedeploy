@@ -193,18 +193,25 @@ github_hook() { # [URL]: print or change where the GitHub App sends its events
 }
 
 OUTSIDE_AT=()
+OUTSIDE_THERE=1
 
 outside() { # curl arguments: what the internet gets at the new address
+  # Asking for a name that does not exist makes this server's resolver
+  # remember that, for up to half an hour.
+  [[ -n "${OUTSIDE_THERE}" ]] || return 0
   curl -sS -m 15 ${OUTSIDE_AT[@]+"${OUTSIDE_AT[@]}"} "$@" 2>/dev/null || true
 }
 
-# A name made a moment ago: ask Cloudflare's name servers, because this
-# server's resolver may still remember that it did not exist.
+# Ask the domain's own name servers, which know a new name within seconds.
 outside_at() { # DOMAIN
   local ip
   ip="$("${API_BIN}" cloudflare lookup "$1" 2>/dev/null || true)"
-  OUTSIDE_AT=()
-  [[ ! "${ip}" =~ ^[0-9.]+$ ]] || OUTSIDE_AT=(--resolve "$1:443:${ip}")
+  OUTSIDE_AT=() OUTSIDE_THERE=1
+  if [[ "${ip}" == none ]]; then
+    OUTSIDE_THERE=""
+  elif [[ "${ip}" =~ ^[0-9.]+$ ]]; then
+    OUTSIDE_AT=(--resolve "$1:443:${ip}")
+  fi
 }
 
 access_status() { # last_ok | last_error, from the API
@@ -216,8 +223,8 @@ logged_in() { [[ "$(access_status last_ok)" =~ ^[1-9][0-9]*$ ]]; }
 
 tunnel_probe() { # TRIES SECONDS: sets got, team and aud of tunnel_on
   local n redirect
-  outside_at "${domain}"
   for (( n = 1; n <= $1; n++ )); do
+    [[ "${n}" -gt 1 && -n "${OUTSIDE_THERE}" ]] || outside_at "${domain}"
     team="" aud=""
     got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
     # Without a login Access answers with a redirect to the team's login page,
@@ -251,7 +258,10 @@ tunnel_on() { # DOMAIN
       echo "Menunggu Cloudflare ..."
       tunnel_probe 30 3
       if [[ -z "${team}" || "${got}" != "${check}" ]]; then
-        echo "Isian Cloudflare sudah ada, tetapi ${url} belum menjawab dengan benar."
+        echo "Isian Cloudflare sudah ada, tetapi pemeriksaan dari server ini belum lolos:"
+        [[ -n "${OUTSIDE_THERE}" ]] || echo "  - DNS ${domain} belum muncul"
+        [[ -n "${team}" ]] || echo "  - halaman login Access belum muncul"
+        [[ "${got}" == "${check}" ]] || echo "  - jalur GitHub belum sampai ke panel"
         echo "Tunggu beberapa menit, lalu jalankan lagi: ${B}arvedeploy panel tunnel ${domain}${N}"
         return 1
       fi
@@ -300,7 +310,8 @@ ${B}Access untuk GitHub${N} (aplikasi Self-hosted kedua)
 
   if ! logged_in; then
     echo
-    echo "Sekarang buka ${B}${url}${N} di browser dan login sampai panelnya tampil. Menunggu ..."
+    echo "Sekarang buka ${B}${url}${N} di browser dan login sampai panelnya tampil."
+    echo "Kalau sudah login di alamat Cloudflare lain, halaman login bisa terlewat. Menunggu ..."
     while ! logged_in; do
       if (( waited >= TUNNEL_WAIT )); then
         got="$(access_status last_error)"
@@ -407,6 +418,7 @@ BLOCKEND
   fi
   [[ -n "${token}" ]] || return 1
   if printf '%s' "${token}" | "${API_BIN}" cloudflare "${action}" "${CLOUDFLARE_STATE}" "$@"; then
+    resolvectl flush-caches >/dev/null 2>&1 || true
     echo "Token tidak disimpan. Hapus saja di https://dash.cloudflare.com/profile/api-tokens"
     return 0
   fi
@@ -425,8 +437,8 @@ cmd_cloudflare() {
       [[ "${domain}" != "$(panel_tunnel_domain)" ]] || fail "${domain} is the panel; use: arvedeploy panel tunnel ${domain}"
       cloudflare_change add "${domain}" "${port}" ${4:+--email "$4"} || return 1
       echo "Menunggu Cloudflare ..."
-      outside_at "${domain}"
       for n in $(seq 20); do
+        [[ "${n}" -gt 1 && -n "${OUTSIDE_THERE}" ]] || outside_at "${domain}"
         if [[ "$(outside -o /dev/null -w '%{redirect_url}' "https://${domain}/?t=${RANDOM}")" == https://*.cloudflareaccess.com/* ]]; then
           ok "https://${domain} hanya bisa dibuka setelah login"
           [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]] || warn "Belum ada layanan yang menjawab di port ${port}"
