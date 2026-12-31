@@ -1,0 +1,58 @@
+#!/bin/sh
+# arvedeploy-guard: runs for as long as the server is up and keeps two things
+# from filling the disk, which would stop every database and every site:
+#
+#   - app logs. They are cut at LOG_MAX_MB; the last part is kept as <log>.1.
+#   - low disk space. Below DISK_LOW_MB it deletes what can be made again:
+#     build caches (never during a build) and old system journal files.
+set -eu
+
+RELEASES="${ARVEDEPLOY_RELEASES_ROOT:-/var/lib/arvedeploy/releases}"
+BUILDS="${ARVEDEPLOY_BUILDS_ROOT:-/var/lib/arvedeploy/builds}"
+LOG_MAX_MB="${ARVEDEPLOY_LOG_MAX_MB:-50}"
+DISK_LOW_MB="${ARVEDEPLOY_DISK_LOW_MB:-1536}"
+EVERY="${ARVEDEPLOY_GUARD_EVERY:-2}"
+
+# The logs belong to the service user, so the work is done as that user.
+as_owner() {
+  if [ "$(id -u)" -eq 0 ]; then runuser -u arvedeploy -- "$@"; else "$@"; fi
+}
+
+trim_logs() {
+  find "${RELEASES}" -mindepth 3 -maxdepth 3 -path '*/logs/*.log' -type f -size "+${LOG_MAX_MB}M" 2>/dev/null \
+    | while IFS= read -r log; do
+        # systemd appends, so the app goes on writing at the new end.
+        # shellcheck disable=SC2016
+        as_owner /bin/sh -c 'tail -c 5242880 "$1" > "$1.1" && : > "$1"' sh "${log}" \
+          && echo "log over ${LOG_MAX_MB} MB, cut: ${log#"${RELEASES}"/}" || true
+      done
+}
+
+free_mb() { df -Pm "${RELEASES}" 2>/dev/null | awk 'NR == 2 {print $4}'; }
+
+free_disk() {
+  free="$(free_mb)"
+  [ -n "${free}" ] && [ "${free}" -lt "${DISK_LOW_MB}" ] || return 0
+  echo "only ${free} MB of disk left, clearing build caches and old journal files"
+  if [ -z "$(systemctl list-units --no-legend --plain 'arvedeploy-build-*.service' 2>/dev/null)" ]; then
+    for cache in "${BUILDS}"/*/.build-cache; do
+      [ ! -d "${cache}" ] || [ -L "${cache}" ] || rm -rf -- "${cache}"
+    done
+  fi
+  journalctl --vacuum-size=100M >/dev/null 2>&1 || true
+  echo "now $(free_mb) MB free"
+}
+
+if [ "${1:-}" = once ]; then
+  trim_logs
+  free_disk
+  exit 0
+fi
+round=0
+while :; do
+  trim_logs
+  # Clearing again right away would find nothing new.
+  [ $((round % 150)) -ne 0 ] || free_disk
+  round=$((round + 1))
+  sleep "${EVERY}"
+done

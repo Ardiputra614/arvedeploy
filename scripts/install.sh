@@ -307,6 +307,9 @@ install -d -m 0750 -o arvedeploy -g arvedeploy /var/lib/arvedeploy/projects /var
 # Source builds run as arvedeploy-apps but are created and packaged by the
 # worker user, so the directory is group-writable and setgid.
 install -d -m 2770 -o arvedeploy -g arvedeploy-apps /var/lib/arvedeploy/builds
+# Which apps to start after a boot. Not inside /var/lib/arvedeploy: root writes
+# here, so no folder on the way may belong to the service user.
+install -d -m 0750 -o root -g arvedeploy /var/lib/arvedeploy-boot
 # Per-app cache directories live here (created by arvedeploy-runtime).
 install -d -m 0711 -o root -g root /var/cache/arvedeploy
 
@@ -324,7 +327,10 @@ if [[ "${SSL_MODE}" == "auto" ]]; then
 fi
 # apt only starts services on first install. A PostgreSQL or Nginx that was
 # installed earlier and later stopped stays down, so start both explicitly.
-systemctl enable --now postgresql nginx
+systemctl enable --now postgresql
+systemctl enable nginx
+# A broken site can keep nginx down; it is set aside further on.
+systemctl start nginx || log "Warning: nginx does not start yet"
 for _ in $(seq 1 30); do
   su - postgres -c "pg_isready -q" 2>/dev/null && break
   sleep 1
@@ -354,8 +360,10 @@ chmod 0644 "${NGINX_INCLUDE}"
 # Behind Cloudflare, take the visitor's address from CF-Connecting-IP (only on
 # connections from Cloudflare). Covers every site, the existing ones too.
 CLOUDFLARE_CONF="/etc/nginx/conf.d/arvedeploy-cloudflare.conf"
+NGINX_WAS_OK=false
+if nginx -t >/dev/null 2>&1; then NGINX_WAS_OK=true; fi
 install -m 0644 "${REPO_ROOT}/deploy/nginx/cloudflare-realip.conf" "${CLOUDFLARE_CONF}"
-if ! nginx -t >/dev/null 2>&1; then
+if [[ "${NGINX_WAS_OK}" == true ]] && ! nginx -t >/dev/null 2>&1; then
   # nginx allows real_ip_header once: this server may already set its own.
   rm -f "${CLOUDFLARE_CONF}"
   log "Warning: nginx -t failed with ${CLOUDFLARE_CONF}, so it was not installed. Behind Cloudflare, sites would see Cloudflare's addresses."
@@ -386,6 +394,7 @@ install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-build" /usr/local/sbin/arvedepl
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-toolchain" /usr/local/sbin/arvedeploy-toolchain
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-db" /usr/local/sbin/arvedeploy-db
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-github" /usr/local/sbin/arvedeploy-github
+install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-guard" /usr/local/sbin/arvedeploy-guard
 CERTBOT_WRAPPER="/usr/local/sbin/arvedeploy-certbot"
 RUNTIME_HELPER="/usr/local/sbin/arvedeploy-runtime"
 BUILD_HELPER="/usr/local/sbin/arvedeploy-build"
@@ -758,12 +767,37 @@ if [[ ! -x "${REPO_ROOT}/bin/arvedeploy-api" || ! -x "${REPO_ROOT}/bin/arvedeplo
   log "Error: backend binaries are missing after the build step"
   exit 1
 fi
-install -m 0755 "${REPO_ROOT}/bin/arvedeploy-api" /opt/arvedeploy/arvedeploy-api
-install -m 0755 "${REPO_ROOT}/bin/arvedeploy-worker" /opt/arvedeploy/arvedeploy-worker
 if [[ ! -d "${REPO_ROOT}/dashboard/dist" ]]; then
   log "Error: dashboard build output is missing"
   exit 1
 fi
+
+# From here until the new version has answered, any error brings the version
+# that worked back. The deployed sites do not depend on either.
+PREVIOUS=/opt/arvedeploy/previous
+SWITCHING=false
+if [[ -x /opt/arvedeploy/arvedeploy-api && -x /opt/arvedeploy/arvedeploy-worker ]]; then
+  rm -rf "${PREVIOUS}"
+  install -d -m 0755 "${PREVIOUS}"
+  cp -a /opt/arvedeploy/arvedeploy-api /opt/arvedeploy/arvedeploy-worker /opt/arvedeploy/dashboard "${PREVIOUS}/"
+  SWITCHING=true
+fi
+go_back() {
+  local code=$?
+  if [[ "${SWITCHING}" == true && "${code}" -ne 0 ]]; then
+    SWITCHING=false
+    log "Update failed. Going back to the version that worked; the sites were not touched."
+    mv -f "${PREVIOUS}/arvedeploy-api" "${PREVIOUS}/arvedeploy-worker" /opt/arvedeploy/ || true
+    rm -rf /opt/arvedeploy/dashboard
+    mv "${PREVIOUS}/dashboard" /opt/arvedeploy/dashboard || true
+    systemctl daemon-reload || true
+    systemctl restart arvedeploy-api arvedeploy-worker || true
+  fi
+  [[ -z "${ARVEDEPLOY_BOOTSTRAP_DIR:-}" ]] || rm -rf "${ARVEDEPLOY_BOOTSTRAP_DIR}"
+}
+trap go_back EXIT
+install -m 0755 "${REPO_ROOT}/bin/arvedeploy-api" /opt/arvedeploy/arvedeploy-api
+install -m 0755 "${REPO_ROOT}/bin/arvedeploy-worker" /opt/arvedeploy/arvedeploy-worker
 rm -rf /opt/arvedeploy/dashboard
 install -d -m 0755 /opt/arvedeploy/dashboard
 cp -r "${REPO_ROOT}/dashboard/dist/." /opt/arvedeploy/dashboard/
@@ -793,6 +827,20 @@ cp "${REPO_ROOT}/deploy/systemd/arvedeploy-firewall.service" /etc/systemd/system
 # "arvedeploy backup setup".
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.service" /etc/systemd/system/arvedeploy-backup.service
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.timer" /etc/systemd/system/arvedeploy-backup.timer
+# Starts the apps after a boot on its own, and keeps logs and a filling disk
+# from taking the server down.
+for unit in arvedeploy-apps.service arvedeploy-guard.service \
+  arvedeploy.slice arvedeploy-apps.slice arvedeploy-build.slice; do
+  install -m 0644 "${REPO_ROOT}/deploy/systemd/${unit}" "/etc/systemd/system/${unit}"
+done
+# What every site depends on: restarted when it stops, and the last to go
+# when memory runs out. A file for a service that is not installed does nothing.
+install -d -m 0755 /etc/systemd/system/nginx.service.d
+install -m 0644 "${REPO_ROOT}/deploy/systemd/nginx.conf" /etc/systemd/system/nginx.service.d/arvedeploy.conf
+for svc in mariadb cloudflared; do
+  install -d -m 0755 "/etc/systemd/system/${svc}.service.d"
+  install -m 0644 "${REPO_ROOT}/deploy/systemd/core.conf" "/etc/systemd/system/${svc}.service.d/arvedeploy.conf"
+done
 install -m 0644 -o root -g root "${REPO_ROOT}/deploy/firewall/arvedeploy.nft" /etc/arvedeploy/firewall.nft
 install -m 0755 "${REPO_ROOT}/scripts/arvedeploy-panel" /usr/local/sbin/arvedeploy-panel
 install -d -m 0755 /usr/local/share/arvedeploy
@@ -821,6 +869,9 @@ if [[ -L "${STOCK_DEFAULT_LINK}" && "$(readlink -f "${STOCK_DEFAULT_LINK}")" == 
     log "Disabled Ubuntu's unmodified stock nginx default site (file kept in ${STOCK_DEFAULT_FILE})"
   fi
 fi
+# A project site that is broken already must not stop the update halfway.
+/opt/arvedeploy/arvedeploy-api nginx-guard || true
+systemctl start nginx
 # Panel site. arvedeploy-panel renders it, keeps another site's default_server
 # on port 80, checks nginx and reloads.
 case "${PANEL_PORT_OPT}" in
@@ -839,7 +890,17 @@ case "${PANEL_PORT_OPT}" in
 esac
 
 systemctl daemon-reload
-systemctl enable arvedeploy-api arvedeploy-worker
+systemctl enable arvedeploy-api arvedeploy-worker arvedeploy-apps arvedeploy-guard
+systemctl restart arvedeploy-guard
+if systemctl is-active --quiet mariadb; then
+  /usr/local/sbin/arvedeploy-db limit || log "Warning: could not limit MariaDB connections per app"
+fi
+# The new memory priority also for what is running now.
+for svc in nginx mariadb cloudflared; do
+  pid="$(systemctl show -p MainPID --value "${svc}" 2>/dev/null || true)"
+  [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || continue
+  for one in "${pid}" $(pgrep -P "${pid}" || true); do echo -600 > "/proc/${one}/oom_score_adj" 2>/dev/null || true; done
+done
 # A backup set up earlier picks up the new schedule, and the panel watches it.
 if [[ -s /etc/arvedeploy/drive.json ]]; then
   /opt/arvedeploy/arvedeploy-api backup record /var/lib/arvedeploy/backup-status.json enable || \
@@ -885,7 +946,7 @@ fi
 # files left by an older version become root's.
 sudoers_tmp="$(mktemp)"
 cat > "${sudoers_tmp}" <<EOF
-arvedeploy ALL=(root) NOPASSWD: /opt/arvedeploy/arvedeploy-api nginx-site, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} ensure-version *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
+arvedeploy ALL=(root) NOPASSWD: /opt/arvedeploy/arvedeploy-api nginx-site, ${CERTBOT_WRAPPER} *, ${RUNTIME_HELPER} start *, ${RUNTIME_HELPER} remember *, ${RUNTIME_HELPER} stop *, ${RUNTIME_HELPER} active *, ${RUNTIME_HELPER} shell *, ${RUNTIME_HELPER} purge *, ${BUILD_HELPER} resolve *, ${BUILD_HELPER} checkout *, ${BUILD_HELPER} run *, ${BUILD_HELPER} hints *, ${BUILD_HELPER} cleanup *, ${TOOLCHAIN_HELPER} status, ${TOOLCHAIN_HELPER} ensure *, ${TOOLCHAIN_HELPER} ensure-version *, ${TOOLCHAIN_HELPER} install *, ${DB_HELPER} create *, ${DB_HELPER} drop *, ${DB_HELPER} pg-create *, ${DB_HELPER} pg-drop *, ${GITHUB_HELPER} apply, /opt/arvedeploy/arvedeploy-api files *
 EOF
 # Check before installing: a broken file would disable sudo for the services.
 visudo -cf "${sudoers_tmp}" >/dev/null
@@ -899,9 +960,24 @@ nginx -t
 systemctl reload nginx
 systemctl restart arvedeploy-api arvedeploy-worker
 
-# 9. Post-install validation
-systemctl is-active --quiet arvedeploy-api
-systemctl is-active --quiet arvedeploy-worker
+# 9. Post-install validation: the new version has to answer and stay up.
+api_addr="$(sed -n "s/^ARVEDEPLOY_LISTEN_ADDR=['\"]\{0,1\}\([^'\"]*\).*/\1/p" /etc/arvedeploy/arvedeploy.env | tail -n1)"
+answered=0
+for _ in $(seq 1 45); do
+  if curl -fsS -m 3 "http://${api_addr:-127.0.0.1:8080}/healthz" >/dev/null 2>&1 \
+    && systemctl is-active --quiet arvedeploy-api && systemctl is-active --quiet arvedeploy-worker; then
+    answered=$((answered + 1))
+    [[ "${answered}" -lt 4 ]] || break
+  else
+    answered=0
+  fi
+  sleep 1
+done
+if [[ "${answered}" -lt 4 ]]; then
+  log "Error: the new version does not stay up. See: arvedeploy logs api"
+  exit 1
+fi
+SWITCHING=false
 systemctl is-active --quiet nginx
 
 log "ARVEDEPLOY installation complete. Access mode: ${ACCESS_MODE}. Logs: /var/log/arvedeploy/"

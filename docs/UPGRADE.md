@@ -77,6 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arvedeploy/main/script
 
 ```bash
 arvedeploy status
+arvedeploy health
 arvedeploy version
 sudo nginx -t
 sudo -u postgres psql -d arvedeploy -c 'SELECT version FROM schema_migrations ORDER BY version;'
@@ -94,7 +95,8 @@ di-rollback otomatis.
 
 ## 6. Rollback ARVEDEPLOY sendiri
 
-Bila update gagal dan layanan tidak pulih:
+Bila versi baru tidak menyala, installer memasang lagi versi sebelumnya sendiri.
+Website tidak tersentuh. Bila layanan tetap tidak pulih:
 
 1. Lihat penyebabnya: `arvedeploy logs install`, `arvedeploy logs api`.
 2. Pasang versi sebelumnya: `arvedeploy update <branch-atau-tag-sebelumnya>`.

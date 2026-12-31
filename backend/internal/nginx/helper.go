@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The API and worker run as an unprivileged user that must not be able to
@@ -129,11 +130,12 @@ func HandleSiteRequest(ctx context.Context, in io.Reader, c HelperConfig) error 
 	if err := ValidateHostname(req.Hostname); err != nil {
 		return err
 	}
+	defer lockSites(c.SitesDir, 45*time.Second)()
 	siteName := req.ProjectID + "-" + req.Hostname
 	m := &Manager{SitesDir: c.SitesDir, Runner: c.Runner}
 	switch req.Op {
 	case "remove":
-		return m.RemoveSiteConfig(ctx, siteName)
+		return retryAfterRepair(ctx, c, func() error { return m.RemoveSiteConfig(ctx, siteName) })
 	case "apply":
 	default:
 		return errors.New("op must be apply or remove")
@@ -159,5 +161,19 @@ func HandleSiteRequest(ctx context.Context, in io.Reader, c HelperConfig) error 
 			}
 		}
 	}
-	return m.ApplySiteConfig(ctx, siteName, cfg)
+	return retryAfterRepair(ctx, c, func() error { return m.ApplySiteConfig(ctx, siteName, cfg) })
+}
+
+// retryAfterRepair runs change again when it failed only because another site
+// was broken already: that one is set aside, not this one held up.
+func retryAfterRepair(ctx context.Context, c HelperConfig, change func() error) error {
+	err := change()
+	if err == nil {
+		return nil
+	}
+	// The failed change was rolled back, so what is still broken was before.
+	if aside, repairErr := RepairSites(ctx, c.SitesDir, c.Runner); repairErr != nil || len(aside) == 0 {
+		return err
+	}
+	return change()
 }

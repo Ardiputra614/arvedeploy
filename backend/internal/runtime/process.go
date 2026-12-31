@@ -38,17 +38,49 @@ type ProcessState struct {
 
 var envKeyRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// AllocatePort returns the first free loopback port in the inclusive range.
+// portReservation covers the time an app needs until it listens on its port.
+const portReservation = 3 * time.Minute
+
+// AllocatePort returns the first free loopback port in the inclusive range. A
+// port that was just handed out, or that belongs to an app that runs but does
+// not listen (yet), is not free.
 func (m *Manager) AllocatePort(min, max int) (int, error) {
 	if min < 1 || max > 65535 || min > max {
 		return 0, errors.New("invalid port range")
 	}
+	m.portMu.Lock()
+	defer m.portMu.Unlock()
+	now := time.Now()
+	taken := bootPorts()
 	for p := min; p <= max; p++ {
-		if portAvailable(p) {
-			return p, nil
+		if taken[p] || now.Before(m.reserved[p]) || !portAvailable(p) {
+			continue
 		}
+		if m.reserved == nil {
+			m.reserved = map[int]time.Time{}
+		}
+		m.reserved[p] = now.Add(portReservation)
+		return p, nil
 	}
 	return 0, errors.New("no free port in range")
+}
+
+// bootPorts reads the ports of the apps the runtime helper keeps running.
+func bootPorts() map[int]bool {
+	ports := map[int]bool{}
+	records, _ := filepath.Glob(filepath.Join(bootDir, "arvedeploy-app-*"))
+	for _, record := range records {
+		raw, err := os.ReadFile(record)
+		if err != nil {
+			continue
+		}
+		if fields := strings.Split(string(raw), "\n"); len(fields) > 3 {
+			if port, err := strconv.Atoi(fields[3]); err == nil {
+				ports[port] = true
+			}
+		}
+	}
+	return ports
 }
 
 func portAvailable(port int) bool {
@@ -305,6 +337,36 @@ func (m *Manager) startSystemd(projectID, releaseID, releaseDir, entrypoint stri
 		return nil, err
 	}
 	return state, nil
+}
+
+// bootDir is where the runtime helper keeps how each running app was started.
+// Replaced in tests.
+var bootDir = "/var/lib/arvedeploy-boot"
+
+// RememberForBoot makes sure a running release is started again after a
+// reboot. The helper notes that down at every start; this covers apps that
+// were started by an older version.
+func (m *Manager) RememberForBoot(projectID, releaseID, releaseDir string) error {
+	if !m.systemdMode() || m.DryRun {
+		return nil
+	}
+	state, err := m.LoadProcessState(projectID, releaseID)
+	if err != nil {
+		return err
+	}
+	if state.Unit == "" || state.Port <= 0 {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(bootDir, state.Unit)); err == nil {
+		return nil
+	}
+	entrypoint, err := filepath.Rel(releaseDir, state.Command)
+	if err != nil {
+		return err
+	}
+	envFile := filepath.Join(m.ReleasesDir, projectID, "runtime", releaseID+".env")
+	_, err = m.runtimeHelper("remember", state.Unit, releaseDir, entrypoint, strconv.Itoa(state.Port), envFile, m.LogPath(projectID, releaseID))
+	return err
 }
 
 func (m *Manager) systemdActive(unit string) bool {
@@ -624,6 +686,7 @@ func (m *Manager) PruneReleases(projectID string, protected map[string]bool, ret
 		}
 		_ = os.Remove(m.processStatePath(projectID, d.name))
 		_ = os.Remove(m.LogPath(projectID, d.name))
+		_ = os.Remove(m.LogPath(projectID, d.name) + ".1")
 		removed = append(removed, d.name)
 	}
 	return removed, nil

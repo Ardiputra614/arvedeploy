@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arvedeploy/arvedeploy/internal/admission"
@@ -68,6 +69,8 @@ type Worker struct {
 	// /etc/letsencrypt/live); used to check the service user can see them.
 	CertRoot string
 	AutoTLS  bool
+
+	busy sync.Map // project ID -> *sync.Mutex, see lockProject
 }
 
 func (w *Worker) sleep(ctx context.Context, d time.Duration) {
@@ -123,6 +126,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	runCtx, cancelRun := context.WithCancelCause(ctx)
 	defer cancelRun(nil)
 	stopWatch := w.watchCancel(runCtx, dep.ID, cancelRun)
+	defer w.lockProject(proj.ID)()
 	err = w.executePipeline(runCtx, proj, dep, stopWatch)
 	stopWatch()
 	if errors.Is(err, errCancelledByUser) {

@@ -41,12 +41,20 @@ rm -f /etc/systemd/system/arvedeploy-api.service /etc/systemd/system/arvedeploy-
   /etc/systemd/system/arvedeploy-firewall.service
 # Daily backup timer (arvedeploy backup setup).
 systemctl disable --now arvedeploy-backup.timer 2>/dev/null || true
+systemctl disable --now arvedeploy-guard arvedeploy-apps 2>/dev/null || true
+rm -f /etc/systemd/system/arvedeploy-guard.service /etc/systemd/system/arvedeploy-apps.service \
+  /etc/systemd/system/arvedeploy.slice /etc/systemd/system/arvedeploy-apps.slice /etc/systemd/system/arvedeploy-build.slice
+for svc in nginx mariadb cloudflared; do
+  rm -f "/etc/systemd/system/${svc}.service.d/arvedeploy.conf"
+  rmdir "/etc/systemd/system/${svc}.service.d" 2>/dev/null || true
+done
+rm -rf /var/lib/arvedeploy-boot
 rm -f /etc/systemd/system/arvedeploy-backup.service /etc/systemd/system/arvedeploy-backup.timer
 systemctl daemon-reload
 rm -rf /opt/arvedeploy
 # Privileged helpers and the sudoers allowlist grant the control-plane workers
 # their narrow root operations. Remove them together with the services.
-rm -f /usr/local/sbin/arvedeploy-build \
+rm -f /usr/local/sbin/arvedeploy-guard /usr/local/sbin/arvedeploy-build \
       /usr/local/sbin/arvedeploy-runtime \
       /usr/local/sbin/arvedeploy-certbot \
       /usr/local/sbin/arvedeploy-toolchain \

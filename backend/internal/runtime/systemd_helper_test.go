@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +49,7 @@ func newFakeSystemd(t *testing.T) *fakeSystemd {
 	}
 	writeExecutable(t, filepath.Join(releases, "proj", "releases", "rel1", "app"), "#!/bin/sh\nexit 0\n")
 	writeExecutable(t, f.runBin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\nexit 0\n")
-	writeExecutable(t, f.ctlBin, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CAPTURE\"\ncase \"$1\" in is-active) exit \"${FAKE_ACTIVE:-0}\" ;; *) exit 0 ;; esac\n")
+	writeExecutable(t, f.ctlBin, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CAPTURE\"\ncase \"$1\" in is-active) [ \"${FAKE_ACTIVE:-0}\" -ne 0 ] || echo active; exit \"${FAKE_ACTIVE:-0}\" ;; *) exit 0 ;; esac\n")
 	return f
 }
 
@@ -68,6 +69,9 @@ func (f *fakeSystemd) run(t *testing.T, args ...string) (string, error) {
 		"ARVEDEPLOY_RELEASES_ROOT="+f.releasesDir,
 		"CAPTURE="+f.runCapture,
 	)
+	if os.Getenv("ARVEDEPLOY_BOOT_DIR") == "" {
+		cmd.Env = append(cmd.Env, "ARVEDEPLOY_BOOT_DIR="+filepath.Join(filepath.Dir(f.releasesDir), "boot"))
+	}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -202,5 +206,60 @@ func TestUnitNameSanitized(t *testing.T) {
 	}
 	if len(name) > 120 {
 		t.Fatalf("unit name too long: %d", len(name))
+	}
+}
+
+// Every started app is noted down, "boot" starts it again with the same
+// arguments, and a stopped one is forgotten.
+func TestRuntimeHelperBootRecords(t *testing.T) {
+	f := newFakeSystemd(t)
+	boot := filepath.Join(t.TempDir(), "boot")
+	t.Setenv("ARVEDEPLOY_BOOT_DIR", boot)
+	release := filepath.Join(f.releasesDir, "proj", "releases", "rel1")
+	env := f.envFile(t, "rel1.env", "A=1\n", 0o600)
+	logFile := filepath.Join(f.releasesDir, "proj", "logs", "rel1.log")
+	unit := "arvedeploy-app-proj-rel1"
+	t.Setenv("FAKE_ACTIVE", "3")
+	if out, err := f.run(t, "start", unit, release, "app", "31000", env, logFile); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(boot, unit)); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(f.runCapture)
+	if out, err := f.run(t, "boot"); err != nil {
+		t.Fatalf("boot: %v %s", err, out)
+	}
+	raw, err := os.ReadFile(f.runCapture)
+	if err != nil || !strings.Contains(string(raw), "--unit="+unit) || !strings.Contains(string(raw), "PORT=31000") {
+		t.Fatalf("boot did not start the app: %v %s", err, raw)
+	}
+	if out, err := f.run(t, "stop", unit); err != nil {
+		t.Fatalf("stop: %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(boot, unit)); !os.IsNotExist(err) {
+		t.Fatalf("record must be gone: %v", err)
+	}
+	if out, err := f.run(t, "remember", unit, "/etc", "passwd", "31000", env, logFile); err == nil {
+		t.Fatalf("remember must check its arguments: %s", out)
+	}
+}
+
+func TestAllocatePortSkipsReservedAndRecordedPorts(t *testing.T) {
+	old := bootDir
+	bootDir = t.TempDir()
+	defer func() { bootDir = old }()
+	m := &Manager{}
+	first, err := m.AllocatePort(36100, 36199)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := fmt.Sprintf("u\n/d\napp\n%d\n/e\n/l\n", first+1)
+	if err := os.WriteFile(filepath.Join(bootDir, "arvedeploy-app-x"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.AllocatePort(36100, 36199)
+	if err != nil || second <= first+1 {
+		t.Fatalf("second port %d after %d: %v", second, first, err)
 	}
 }

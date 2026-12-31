@@ -142,9 +142,9 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
   `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`,
   `RestrictSUIDSGID`, `CapabilityBoundingSet=`, `RestrictNamespaces`,
   `PrivateDevices`, `PrivateIPC`, `RemoveIPC`, `LockPersonality`,
-  `RestrictRealtime`, `RestrictAddressFamilies`.
+  `RestrictRealtime`, `RestrictAddressFamilies`, `ProtectProc=invisible`.
 - Resource limit: `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`,
-  `Restart=on-failure`.
+  `Restart=always`.
 - Setiap release berjalan sebagai UID berbeda; data yang harus dipakai release
   berikutnya dibagi lewat ACL default untuk group project (bukan setgid, yang
   ditolak `RestrictSUIDSGID`), dengan `UMask=0007`.

@@ -300,6 +300,8 @@ run_sandbox() {
   "${SYSTEMD_RUN}" \
     --unit="${unit}" \
     --wait --collect --pipe --quiet \
+    --slice=arvedeploy-build.slice \
+    --property=OOMScoreAdjust=800 \
     --property=Type=exec \
     --property=DynamicUser=yes \
     --property=User="arvedeploy-b-${ws_hash}" \

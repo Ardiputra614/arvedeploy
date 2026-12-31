@@ -14,6 +14,9 @@ RELEASES_ROOT="${ARVEDEPLOY_RELEASES_ROOT:-/var/lib/arvedeploy/releases}"
 MEMORY_MAX="512M"
 CPU_QUOTA="80%"
 TASKS_MAX="256"
+# How each running app was started, so that "boot" can do it again without the
+# worker or its database.
+BOOT_DIR="${ARVEDEPLOY_BOOT_DIR:-/var/lib/arvedeploy-boot}"
 
 fail() {
   echo "arvedeploy-runtime: $*" >&2
@@ -195,13 +198,40 @@ prepare_release_permissions() {
   done
 }
 
+remember() { # the arguments of start
+  # On a server the installer makes it (root-owned).
+  mkdir -p "${BOOT_DIR}" || return 1
+  printf '%s\n' "$@" > "${BOOT_DIR}/.$1.tmp" || return 1
+  mv -f "${BOOT_DIR}/.$1.tmp" "${BOOT_DIR}/$1"
+}
+
+# systemd forgets a stopped transient unit a moment later; until then the
+# name cannot be used again.
+wait_unloaded() {
+  tries=0
+  while [ "${tries}" -lt 25 ]; do
+    [ "$("${SYSTEMCTL}" show -p LoadState --value "$1" 2>/dev/null)" = loaded ] || return 0
+    tries=$((tries + 1))
+    sleep 0.2
+  done
+}
+
+# An app that keeps crashing is retried less and less often, up to once a
+# minute, instead of keeping the server busy.
+restart_backoff() {
+  version="$("${SYSTEMCTL}" --version 2>/dev/null | sed -n '1s/^systemd \([0-9]*\).*/\1/p')"
+  if [ "${version:-0}" -ge 254 ]; then
+    echo "--property=RestartSteps=6 --property=RestartMaxDelaySec=60"
+  fi
+}
+
 command="${1:-}"
 [ -n "${command}" ] || fail "missing command"
 shift || true
 
 case "${command}" in
-  start)
-    [ "$#" -eq 6 ] || fail "usage: start <unit> <release-dir> <entrypoint> <port> <env-file> <log-file>"
+  start|remember)
+    [ "$#" -eq 6 ] || fail "usage: ${command} <unit> <release-dir> <entrypoint> <port> <env-file> <log-file>"
     unit="$1"
     validate_unit "${unit}"
     RELEASE_DIR="$(canonical_release_dir "$2")"
@@ -211,18 +241,27 @@ case "${command}" in
     log_file="$(canonical_path_under_releases "$6")"
     [ -d "$(dirname "${log_file}")" ] || fail "log directory does not exist"
 
+    if [ "${command}" = remember ]; then
+      remember "$@"
+      exit 0
+    fi
+
     prepare_release_permissions
 
     "${SYSTEMCTL}" stop "${unit}" >/dev/null 2>&1 || true
     "${SYSTEMCTL}" reset-failed "${unit}" >/dev/null 2>&1 || true
+    wait_unloaded "${unit}"
 
     # DynamicUser gives every application its own transient UID. The project's
     # own group (APP_GROUP) is the only shared identity, so app A cannot read
     # app B's release. State and cache are per-project, group-writable, and
     # outside the read-only release so persistent data survives switches.
-    exec "${SYSTEMD_RUN}" \
+    # shellcheck disable=SC2046
+    "${SYSTEMD_RUN}" \
       --unit="${unit}" \
       --collect \
+      --slice=arvedeploy-apps.slice \
+      $(restart_backoff) \
       --property=Type=simple \
       --property=DynamicUser=yes \
       --property=SupplementaryGroups="${APP_GROUP}" \
@@ -232,6 +271,7 @@ case "${command}" in
       --property=ProtectSystem=strict \
       --property=ProtectHome=yes \
       --property=PrivateTmp=yes \
+      --property=ProtectProc=invisible \
       --property=ProtectKernelTunables=yes \
       --property=ProtectKernelModules=yes \
       --property=ProtectControlGroups=yes \
@@ -250,7 +290,8 @@ case "${command}" in
       --property=MemoryMax="${MEMORY_MAX}" \
       --property=CPUQuota="${CPU_QUOTA}" \
       --property=TasksMax="${TASKS_MAX}" \
-      --property=Restart=on-failure \
+      --property=OOMScoreAdjust=300 \
+      --property=Restart=always \
       --property=RestartSec=3 \
       --property=TimeoutStopSec=20s \
       --property=StandardOutput="append:${log_file}" \
@@ -259,6 +300,24 @@ case "${command}" in
       --setenv=XDG_CACHE_HOME="${CACHE_DIR}" \
       --setenv=PORT="$4" \
       -- "${entry}"
+    # The app runs; not being able to note it down is no reason to fail.
+    remember "$@" || echo "arvedeploy-runtime: could not record $1 for the next boot" >&2
+    ;;
+  boot)
+    # After a reboot: every app that was running, all at once, so that one
+    # that is slow or broken does not hold up the others.
+    [ "$#" -eq 0 ] || fail "usage: boot"
+    for record in "${BOOT_DIR}"/arvedeploy-app-*; do
+      [ -f "${record}" ] || continue
+      (
+        set --
+        while IFS= read -r value; do set -- "$@" "${value}"; done < "${record}"
+        [ "$#" -eq 6 ] || fail "unreadable ${record}"
+        "${SYSTEMCTL}" is-active --quiet "$1" && exit 0
+        /bin/sh "$0" start "$@" || echo "arvedeploy-runtime: could not start $1" >&2
+      ) &
+    done
+    wait
     ;;
   shell)
     # Interactive shell for one project, opened from the dashboard terminal.
@@ -298,6 +357,8 @@ case "${command}" in
       --pty \
       --quiet \
       --collect \
+      --slice=arvedeploy-apps.slice \
+      --property=OOMScoreAdjust=500 \
       --property=DynamicUser=yes \
       --property=SupplementaryGroups="${APP_GROUP}" \
       --property=WorkingDirectory="${RELEASE_DIR}" \
@@ -306,6 +367,7 @@ case "${command}" in
       --property=ProtectSystem=strict \
       --property=ProtectHome=yes \
       --property=PrivateTmp=yes \
+      --property=ProtectProc=invisible \
       --property=ProtectKernelTunables=yes \
       --property=ProtectKernelModules=yes \
       --property=ProtectControlGroups=yes \
@@ -359,13 +421,18 @@ case "${command}" in
   stop)
     [ "$#" -eq 1 ] || fail "usage: stop <unit>"
     validate_any_unit "$1"
+    rm -f -- "${BOOT_DIR}/$1" || true
     "${SYSTEMCTL}" stop "$1" >/dev/null 2>&1 || true
     "${SYSTEMCTL}" reset-failed "$1" >/dev/null 2>&1 || true
     ;;
   active)
     [ "$#" -eq 1 ] || fail "usage: active <unit>"
     validate_any_unit "$1"
-    "${SYSTEMCTL}" is-active --quiet "$1"
+    # An app waiting to be restarted by systemd is still looked after.
+    case "$("${SYSTEMCTL}" is-active "$1" 2>/dev/null)" in
+      active|activating|reloading) ;;
+      *) exit 1 ;;
+    esac
     ;;
   *)
     fail "unknown command: ${command}"

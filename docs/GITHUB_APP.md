@@ -157,7 +157,7 @@ Untuk project **Go server**, **Next.js (server)**, **Laravel**, dan **WordPress*
 
 Untuk project **Static**, symlink `current` diganti secara atomik ke folder release baru.
 
-Setelah server reboot atau worker restart, worker menyalakan lagi release aktif setiap project Go, Next.js, Laravel, dan WordPress lalu mengarahkan ulang Nginx. Pengecekan ini juga berjalan setiap 2 menit.
+Setelah server reboot, `arvedeploy-apps.service` menyalakan lagi semua aplikasi. Worker memeriksanya saat menyala dan setiap menit: aplikasi yang mati dinyalakan lagi dan Nginx diarahkan ulang.
 
 Deploy, rollback, restart setelah reboot, dan perubahan domain/HTTPS untuk project yang sama dijalankan bergantian (lock per project di PostgreSQL), jadi rollback yang bertepatan dengan restart worker tidak saling menimpa konfigurasi Nginx.
 

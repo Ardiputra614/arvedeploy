@@ -152,6 +152,23 @@ func (s *Switcher) ApplySites(ctx context.Context, project *models.Project, rele
 	return nil
 }
 
+// SitesMissing reports whether a domain of the project has no nginx site.
+func (s *Switcher) SitesMissing(ctx context.Context, project *models.Project) (bool, error) {
+	if s.Nginx == nil || s.Store == nil {
+		return false, nil
+	}
+	domains, err := s.Store.ListDomains(ctx, project.ID)
+	if err != nil {
+		return false, fmt.Errorf("list domains: %w", err)
+	}
+	for _, domain := range domains {
+		if s.Nginx.SiteMissing(project.ID + "-" + domain.Hostname) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Switcher) certPaths(hostname string) (string, string) {
 	return CertificatePaths(s.CertRoot, hostname)
 }

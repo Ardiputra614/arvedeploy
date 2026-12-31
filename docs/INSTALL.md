@@ -151,6 +151,7 @@ Toolchain Go/Node.js/PHP di `/opt/arvedeploy-toolchain` dipertahankan kecuali `-
 
 ## 12. Validasi pasca-instalasi
 - `arvedeploy status`: API, worker, Nginx, PostgreSQL, firewall aktif dan health check OK.
+- `arvedeploy health`: tiap bagian dan tiap website, satu per satu.
 - `arvedeploy info` menampilkan alamat panel; membuka alamat itu menampilkan login, sementara alamat tanpa kode menjawab 404.
 - `/etc/arvedeploy/arvedeploy.env` tidak lagi berisi `ARVEDEPLOY_BOOTSTRAP_ADMIN_PASSWORD`.
 - `systemctl is-active arvedeploy-api` dan worker.

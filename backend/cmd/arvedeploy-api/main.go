@@ -57,6 +57,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "nginx-guard" {
+		if err := nginxGuardCommand(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "nginx-guard:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "nginx-site" {
 		if err := nginxSiteCommand(os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "nginx-site:", err)

@@ -1,0 +1,19 @@
+[Unit]
+Description=ARVEDEPLOY guard: keeps app logs and a filling disk from taking the server down
+
+[Service]
+ExecStart=/usr/local/sbin/arvedeploy-guard
+Restart=always
+RestartSec=10
+OOMScoreAdjust=-500
+MemoryMax=64M
+TasksMax=16
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/arvedeploy
+ReadWritePaths=-/var/log/journal
+
+[Install]
+WantedBy=multi-user.target

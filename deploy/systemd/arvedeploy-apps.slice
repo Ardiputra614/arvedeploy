@@ -1,0 +1,6 @@
+[Unit]
+Description=ARVEDEPLOY apps
+
+[Slice]
+CPUWeight=100
+IOWeight=100
