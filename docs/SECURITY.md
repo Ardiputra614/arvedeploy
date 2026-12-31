@@ -50,6 +50,20 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   `http://` dialihkan tanpa menyentuh panel, kecuali webhook GitHub, dan cookie
   diberi tanda `Secure`.
 - Webhook GitHub dikecualikan dari kode masuk dan diverifikasi HMAC SHA-256.
+- Di balik Cloudflare Tunnel (`arvedeploy panel tunnel DOMAIN`) panel hanya
+  mendengar di `127.0.0.1`. Untuk setiap permintaan Nginx bertanya ke API
+  (`auth_request`) apakah token `Cf-Access-Jwt-Assertion` sah: tanda tangan
+  RS256 dari kunci tim, penerbit, audience aplikasi, dan masa berlaku. Bila
+  aplikasi Access terhapus atau salah setel, atau API mati, panel menolak semua
+  orang. Pengecualiannya hanya `/api/v1/webhooks/` dan `/api/v1/ci/`, yang
+  diverifikasi lewat tanda tangan GitHub. Port publik dan aturan `ufw`-nya
+  dihapus setelah satu login lewat Access benar-benar sampai ke panel.
+- `arvedeploy update-key` membuat kunci SSH di `/etc/arvedeploy/update_key`
+  (root, 0600) untuk dipasang sebagai deploy key baca-saja. Host key GitHub
+  diambil lewat HTTPS dari API GitHub dan selalu diperiksa.
+- Situs aplikasi memuat `/etc/nginx/arveguard.d/<hostname>/*.conf` di dalam
+  `location /`. Hostname sudah divalidasi, `/etc/nginx` hanya bisa ditulis root,
+  dan jalur callback saat maintenance serta situs statis tidak memuatnya.
 - Kiriman build dari GitHub Actions (`/api/v1/ci/`) juga dikecualikan dari kode
   masuk. Tiap request membawa token identitas (OIDC) yang ditandatangani GitHub
   (RS256, kunci publik dari `token.actions.githubusercontent.com`) dengan

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/arvedeploy/arvedeploy/internal/access"
 )
 
 type Config struct {
@@ -70,6 +72,10 @@ type Config struct {
 	// PublicURL is the dashboard origin used for OAuth redirects, e.g.
 	// https://panel.example.com. Defaults to https://<canonical domain>.
 	PublicURL string
+	// AccessTeam and AccessAUD name the Cloudflare Access application in
+	// front of the panel, set by "arvedeploy panel tunnel".
+	AccessTeam string
+	AccessAUD  string
 	// AppsDomain, when set, gives every project <slug>.<AppsDomain>
 	// automatically (requires a wildcard DNS record).
 	AppsDomain string
@@ -132,6 +138,8 @@ func LoadFromEnv() (*Config, error) {
 		GitHubClientSecret:     os.Getenv("ARVEDEPLOY_GITHUB_CLIENT_SECRET"),
 		GitHubAllowedLogins:    splitCSV(os.Getenv("ARVEDEPLOY_GITHUB_ALLOWED_LOGINS")),
 		PublicURL:              strings.TrimRight(strings.TrimSpace(os.Getenv("ARVEDEPLOY_PUBLIC_URL")), "/"),
+		AccessTeam:             strings.TrimSpace(os.Getenv("ARVEDEPLOY_ACCESS_TEAM")),
+		AccessAUD:              strings.TrimSpace(os.Getenv("ARVEDEPLOY_ACCESS_AUD")),
 		AppsDomain:             strings.ToLower(strings.Trim(strings.TrimSpace(os.Getenv("ARVEDEPLOY_APPS_DOMAIN")), ".")),
 		DrainTimeout:           getEnvDuration("ARVEDEPLOY_DRAIN_TIMEOUT", 10*time.Second),
 		MaxQueuedJobs:          getEnvInt("ARVEDEPLOY_MAX_QUEUED_JOBS", 20),
@@ -199,6 +207,9 @@ func (c *Config) GitHubAppConfigured() bool {
 }
 
 func (c *Config) Validate() error {
+	if err := access.Validate(c.AccessTeam, c.AccessAUD); err != nil {
+		return err
+	}
 	if c.GitHubAppConfigured() && (c.GitHubAppID <= 0 || c.GitHubAppSlug == "" || c.GitHubAppKeyPath == "") {
 		return errors.New("ARVEDEPLOY_GITHUB_APP_ID, ARVEDEPLOY_GITHUB_APP_SLUG and ARVEDEPLOY_GITHUB_APP_PRIVATE_KEY_FILE must be set together")
 	}

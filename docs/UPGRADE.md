@@ -22,6 +22,11 @@ arvedeploy status
 
 `arvedeploy update BRANCH` memasang dari branch lain (misalnya untuk staging).
 
+Repository ARVEDEPLOY mau dijadikan privat? Jalankan `arvedeploy update-key`
+dulu, pasang kunci yang ditampilkan sebagai deploy key (tanpa akses tulis),
+lalu jalankan sekali lagi untuk memastikan. Setelah itu `arvedeploy update`
+mengunduh lewat kunci tersebut.
+
 ## 2. Server yang dipasang sebelum perintah `arvedeploy` ada
 
 Perintah `arvedeploy` belum ada di server lama, jadi update pertama dilakukan
