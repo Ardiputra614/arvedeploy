@@ -5,6 +5,12 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): setup Cloudflare berhenti padahal isiannya sudah benar
+- `arvedeploy panel tunnel` dan `arvedeploy cloudflare add` tidak lagi terjebak
+  jawaban DNS lama di server saat alamatnya baru dibuat. Bila pemeriksaan belum
+  lolos, perintahnya menyebut bagian mana yang belum.
+- Halaman penolakan panel menunjukkan perintah untuk menyelesaikannya.
+
 ### Added (2026-12): isian Cloudflare dibuat otomatis
 - `arvedeploy panel tunnel DOMAIN` meminta satu token Cloudflare lalu membuat
   Access, alamat di tunnel, dan DNS sendiri, setelah menampilkan rencananya.

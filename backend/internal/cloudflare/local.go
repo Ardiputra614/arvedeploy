@@ -2,14 +2,11 @@ package cloudflare
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Tunnel is one that cloudflared runs on this server.
@@ -84,31 +81,4 @@ func parseTunnelToken(token string) (Tunnel, bool) {
 		return Tunnel{}, false
 	}
 	return Tunnel{Account: t.Account, ID: t.Tunnel}, true
-}
-
-// Lookup asks the domain's own name servers for host. A record made a moment
-// ago is there at once, while this server's resolver may remember for half an
-// hour that the name did not exist.
-func Lookup(ctx context.Context, host string) string {
-	_, parent, ok := strings.Cut(host, ".")
-	for ok && strings.Contains(parent, ".") {
-		ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		defer cancel()
-		// Never ask for host itself here: that is the answer being remembered.
-		servers, err := net.DefaultResolver.LookupNS(ctx, parent)
-		if err != nil || len(servers) == 0 {
-			_, parent, ok = strings.Cut(parent, ".")
-			continue
-		}
-		direct := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 3 * time.Second}
-			return d.DialContext(ctx, network, net.JoinHostPort(strings.TrimSuffix(servers[0].Host, "."), "53"))
-		}}
-		addrs, _ := direct.LookupIP(ctx, "ip4", host+".")
-		if len(addrs) > 0 {
-			return addrs[0].String()
-		}
-		return ""
-	}
-	return ""
 }

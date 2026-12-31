@@ -255,7 +255,7 @@ render_tunnel() {
         auth_request off;
         default_type text/plain;
         add_header Cache-Control "no-store" always;
-        return 403 "Buka panel ini lewat login Cloudflare Access.\n";
+        return 403 "Panel ini hanya menerima login Cloudflare Access.\nKalau kamu sudah login, selesaikan di server: arvedeploy panel tunnel ${TUNNEL_DOMAIN}\n";
     }
 NGINX
     # "arvedeploy panel tunnel" reads these through Cloudflare to see that the

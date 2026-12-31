@@ -192,19 +192,36 @@ github_hook() { # [URL]: print or change where the GitHub App sends its events
   ( export "${args[@]}"; "${API_BIN}" github-hook "$@" )
 }
 
-OUTSIDE_AT=()
+# A resolver that was asked for a name before it existed may answer "no such
+# name" for the next half hour. So a new name is never looked up through this
+# server's resolver, but over HTTPS, which a provider that intercepts DNS
+# cannot touch either; and the resolver asked before the name is made is not
+# the one asked after.
+DNS_BEFORE="https://dns.google/dns-query"
+DNS_AFTER="https://cloudflare-dns.com/dns-query https://dns.quad9.net/dns-query"
+OUTSIDE_DNS=()
 
 outside() { # curl arguments: what the internet gets at the new address
-  curl -sS -m 15 ${OUTSIDE_AT[@]+"${OUTSIDE_AT[@]}"} "$@" 2>/dev/null || true
+  curl -sS -m 15 ${OUTSIDE_DNS[@]+"${OUTSIDE_DNS[@]}"} "$@" 2>/dev/null || true
 }
 
-# A name made a moment ago: ask Cloudflare's name servers, because this
-# server's resolver may still remember that it did not exist.
-outside_at() { # DOMAIN
-  local ip
-  ip="$("${API_BIN}" cloudflare lookup "$1" 2>/dev/null || true)"
-  OUTSIDE_AT=()
-  [[ ! "${ip}" =~ ^[0-9.]+$ ]] || OUTSIDE_AT=(--resolve "$1:443:${ip}")
+outside_dns() { # URL; this server's own resolver when it cannot be reached
+  OUTSIDE_DNS=()
+  if curl -sS -m 5 -o /dev/null "$1" 2>/dev/null; then OUTSIDE_DNS=(--doh-url "$1"); fi
+}
+
+# Try a check for a while, with each resolver in turn.
+outside_wait() { # TRIES SECONDS "RESOLVERS" COMMAND...
+  local tries="$1" pause="$2" resolver n; shift 2
+  local resolvers="$1"; shift
+  for resolver in ${resolvers}; do
+    outside_dns "${resolver}"
+    for (( n = 1; n <= tries; n++ )); do
+      if "$@"; then return 0; fi
+      sleep "${pause}"
+    done
+  done
+  return 1
 }
 
 access_status() { # last_ok | last_error, from the API
@@ -214,28 +231,24 @@ access_status() { # last_ok | last_error, from the API
 
 logged_in() { [[ "$(access_status last_ok)" =~ ^[1-9][0-9]*$ ]]; }
 
-tunnel_probe() { # TRIES SECONDS: sets got, team and aud of tunnel_on
-  local n redirect
-  outside_at "${domain}"
-  for (( n = 1; n <= $1; n++ )); do
-    team="" aud=""
-    got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
-    # Without a login Access answers with a redirect to the team's login page,
-    # which names the application.
-    redirect="$(outside -o /dev/null -w '%{redirect_url}' "${url}/?t=${RANDOM}")"
-    if [[ "${redirect}" =~ ^https://([a-z0-9-]+\.cloudflareaccess\.com)/cdn-cgi/access/login/[^?]*\?(.*\&)?kid=([0-9a-f]{64})(\&|$) ]]; then
-      team="${BASH_REMATCH[1]}" aud="${BASH_REMATCH[3]}"
-    fi
-    [[ "${got}" != "${check}" || -z "${team}" ]] || return 0
-    (( n == $1 )) || sleep "$2"
-  done
+tunnel_probe() { # sets got, team and aud of tunnel_on
+  local redirect
+  team="" aud=""
+  got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
+  # Without a login Access answers with a redirect to the team's login page,
+  # which names the application.
+  redirect="$(outside -o /dev/null -w '%{redirect_url}' "${url}/?t=${RANDOM}")"
+  if [[ "${redirect}" =~ ^https://([a-z0-9-]+\.cloudflareaccess\.com)/cdn-cgi/access/login/[^?]*\?(.*\&)?kid=([0-9a-f]{64})(\&|$) ]]; then
+    team="${BASH_REMATCH[1]}" aud="${BASH_REMATCH[3]}"
+  fi
+  [[ "${got}" == "${check}" && -n "${team}" ]]
 }
 
 # Can be run again at any time: it checks how far the setup is, offers to fill
 # in what is missing at Cloudflare, and closes the public port only after a
 # real login through Cloudflare Access has reached the panel.
 tunnel_on() { # DOMAIN
-  local domain opened mode port check url hook got="" team="" aud="" missing="" n waited=0
+  local domain opened mode port check url hook got="" team="" aud="" missing="" resolvers n waited=0
   domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
   opened="$("${PANEL}" tunnel-open "${domain}")" || return 1
   mode="$(sed -n 's/^MODE=\([a-z]*\) .*/\1/p' <<<"${opened}")"
@@ -245,13 +258,16 @@ tunnel_on() { # DOMAIN
   url="https://${domain}"
 
   echo "Memeriksa ${url} ..."
-  tunnel_probe 3 1
-  if [[ -z "${team}" || "${got}" != "${check}" ]] && has_tty; then
+  resolvers="${DNS_BEFORE}"
+  if cloudflare_made "${domain}"; then resolvers="${DNS_AFTER}"; fi
+  if ! outside_wait 3 1 "${resolvers}" tunnel_probe && has_tty; then
     if cloudflare_change add "${domain}" "${port}" --open 'api/v1/webhooks/*' --open 'api/v1/ci/*'; then
       echo "Menunggu Cloudflare ..."
-      tunnel_probe 30 3
-      if [[ -z "${team}" || "${got}" != "${check}" ]]; then
-        echo "Isian Cloudflare sudah ada, tetapi ${url} belum menjawab dengan benar."
+      sleep "${CLOUDFLARE_SETTLE}"
+      if ! outside_wait 15 3 "${DNS_AFTER}" tunnel_probe; then
+        echo "Isian Cloudflare sudah ada, tetapi pemeriksaan dari server ini belum lolos:"
+        [[ -n "${team}" ]] || echo "  - halaman login Access belum muncul"
+        [[ "${got}" == "${check}" ]] || echo "  - jalur GitHub belum sampai ke panel"
         echo "Tunggu beberapa menit, lalu jalankan lagi: ${B}arvedeploy panel tunnel ${domain}${N}"
         return 1
       fi
@@ -300,7 +316,8 @@ ${B}Access untuk GitHub${N} (aplikasi Self-hosted kedua)
 
   if ! logged_in; then
     echo
-    echo "Sekarang buka ${B}${url}${N} di browser dan login sampai panelnya tampil. Menunggu ..."
+    echo "Sekarang buka ${B}${url}${N} di browser dan login sampai panelnya tampil."
+    echo "Kalau sudah login di alamat Cloudflare lain, halaman login bisa terlewat. Menunggu ..."
     while ! logged_in; do
       if (( waited >= TUNNEL_WAIT )); then
         got="$(access_status last_error)"
@@ -381,6 +398,7 @@ tunnel_off() {
 # --- hostnames behind Access, filled in through the Cloudflare API --------
 
 CLOUDFLARE_STATE="${ETC_DIR}/cloudflare.json"
+CLOUDFLARE_SETTLE=8 # seconds until Cloudflare's name servers know a new name
 
 panel_tunnel_domain() { sed -n 's/^PANEL_TUNNEL_DOMAIN=//p' "${ETC_DIR}/panel.env" 2>/dev/null | tr -d "'\"" | tail -n1; }
 
@@ -413,8 +431,12 @@ BLOCKEND
   return 1
 }
 
+asks_login() { # DOMAIN
+  [[ "$(outside -o /dev/null -w '%{redirect_url}' "https://$1/?t=${RANDOM}")" == https://*.cloudflareaccess.com/* ]]
+}
+
 cmd_cloudflare() {
-  local domain port n
+  local domain port
   domain="$(printf '%s' "${2:-}" | tr 'A-Z' 'a-z')"
   case "${1:-}" in
     ""|list) "${API_BIN}" cloudflare list "${CLOUDFLARE_STATE}" ;;
@@ -425,15 +447,12 @@ cmd_cloudflare() {
       [[ "${domain}" != "$(panel_tunnel_domain)" ]] || fail "${domain} is the panel; use: arvedeploy panel tunnel ${domain}"
       cloudflare_change add "${domain}" "${port}" ${4:+--email "$4"} || return 1
       echo "Menunggu Cloudflare ..."
-      outside_at "${domain}"
-      for n in $(seq 20); do
-        if [[ "$(outside -o /dev/null -w '%{redirect_url}' "https://${domain}/?t=${RANDOM}")" == https://*.cloudflareaccess.com/* ]]; then
-          ok "https://${domain} hanya bisa dibuka setelah login"
-          [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]] || warn "Belum ada layanan yang menjawab di port ${port}"
-          return
-        fi
-        sleep 3
-      done
+      sleep "${CLOUDFLARE_SETTLE}"
+      if outside_wait 15 3 "${DNS_AFTER}" asks_login "${domain}"; then
+        ok "https://${domain} hanya bisa dibuka setelah login"
+        [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]] || warn "Belum ada layanan yang menjawab di port ${port}"
+        return
+      fi
       warn "Halaman login belum muncul di https://${domain}; tunggu sebentar lalu buka lagi"
       return 1
       ;;
