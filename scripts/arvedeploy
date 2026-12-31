@@ -110,6 +110,8 @@ ${B}Panel${N}
   arvedeploy panel classic                  panel on port 80 (no entry path)
   arvedeploy panel reset-entry              new entry path; old links stop working
   arvedeploy panel tunnel DOMAIN|off        panel only through a Cloudflare Tunnel and Access
+  arvedeploy cloudflare add DOMAIN PORT [EMAIL]   any local service behind a Cloudflare login
+  arvedeploy cloudflare [list] | remove DOMAIN
 
 ${B}GitHub${N}
   arvedeploy connect github                 guided setup of the GitHub App (login + repos + auto deploy)
@@ -190,8 +192,19 @@ github_hook() { # [URL]: print or change where the GitHub App sends its events
   ( export "${args[@]}"; "${API_BIN}" github-hook "$@" )
 }
 
+OUTSIDE_AT=()
+
 outside() { # curl arguments: what the internet gets at the new address
-  curl -sS -m 15 "$@" 2>/dev/null || true
+  curl -sS -m 15 ${OUTSIDE_AT[@]+"${OUTSIDE_AT[@]}"} "$@" 2>/dev/null || true
+}
+
+# A name made a moment ago: ask Cloudflare's name servers, because this
+# server's resolver may still remember that it did not exist.
+outside_at() { # DOMAIN
+  local ip
+  ip="$("${API_BIN}" cloudflare lookup "$1" 2>/dev/null || true)"
+  OUTSIDE_AT=()
+  [[ ! "${ip}" =~ ^[0-9.]+$ ]] || OUTSIDE_AT=(--resolve "$1:443:${ip}")
 }
 
 access_status() { # last_ok | last_error, from the API
@@ -201,11 +214,28 @@ access_status() { # last_ok | last_error, from the API
 
 logged_in() { [[ "$(access_status last_ok)" =~ ^[1-9][0-9]*$ ]]; }
 
-# Can be run again at any time: it checks how far the setup is, says what is
-# still missing, and closes the public port only after a real login through
-# Cloudflare Access has reached the panel.
+tunnel_probe() { # TRIES SECONDS: sets got, team and aud of tunnel_on
+  local n redirect
+  outside_at "${domain}"
+  for (( n = 1; n <= $1; n++ )); do
+    team="" aud=""
+    got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
+    # Without a login Access answers with a redirect to the team's login page,
+    # which names the application.
+    redirect="$(outside -o /dev/null -w '%{redirect_url}' "${url}/?t=${RANDOM}")"
+    if [[ "${redirect}" =~ ^https://([a-z0-9-]+\.cloudflareaccess\.com)/cdn-cgi/access/login/[^?]*\?(.*\&)?kid=([0-9a-f]{64})(\&|$) ]]; then
+      team="${BASH_REMATCH[1]}" aud="${BASH_REMATCH[3]}"
+    fi
+    [[ "${got}" != "${check}" || -z "${team}" ]] || return 0
+    (( n == $1 )) || sleep "$2"
+  done
+}
+
+# Can be run again at any time: it checks how far the setup is, offers to fill
+# in what is missing at Cloudflare, and closes the public port only after a
+# real login through Cloudflare Access has reached the panel.
 tunnel_on() { # DOMAIN
-  local domain opened mode port check url hook got redirect team="" aud="" missing="" n waited=0
+  local domain opened mode port check url hook got="" team="" aud="" missing="" n waited=0
   domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
   opened="$("${PANEL}" tunnel-open "${domain}")" || return 1
   mode="$(sed -n 's/^MODE=\([a-z]*\) .*/\1/p' <<<"${opened}")"
@@ -215,17 +245,17 @@ tunnel_on() { # DOMAIN
   url="https://${domain}"
 
   echo "Memeriksa ${url} ..."
-  # nginx reloads in the background, so a fresh tunnel address may need a moment.
-  for n in 1 2 3; do
-    got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
-    [[ "${got}" != "${check}" ]] || break
-    sleep 1
-  done
-  # Without a login Access answers with a redirect to the team's login page,
-  # which names the application.
-  redirect="$(outside -o /dev/null -w '%{redirect_url}' "${url}/?t=${RANDOM}")"
-  if [[ "${redirect}" =~ ^https://([a-z0-9-]+\.cloudflareaccess\.com)/cdn-cgi/access/login/[^?]*\?(.*\&)?kid=([0-9a-f]{64})(\&|$) ]]; then
-    team="${BASH_REMATCH[1]}" aud="${BASH_REMATCH[3]}"
+  tunnel_probe 3 1
+  if [[ -z "${team}" || "${got}" != "${check}" ]] && has_tty; then
+    if cloudflare_change add "${domain}" "${port}" --open 'api/v1/webhooks/*' --open 'api/v1/ci/*'; then
+      echo "Menunggu Cloudflare ..."
+      tunnel_probe 30 3
+      if [[ -z "${team}" || "${got}" != "${check}" ]]; then
+        echo "Isian Cloudflare sudah ada, tetapi ${url} belum menjawab dengan benar."
+        echo "Tunggu beberapa menit, lalu jalankan lagi: ${B}arvedeploy panel tunnel ${domain}${N}"
+        return 1
+      fi
+    fi
   fi
 
   if [[ -z "${team}" ]]; then
@@ -324,7 +354,8 @@ github_mode_projects() {
 }
 
 tunnel_off() {
-  local before hook
+  local before hook domain
+  domain="$(panel_tunnel_domain)"
   "${PANEL}" tunnel-off || return 1
   # These two are written only once the panel was about to move.
   if grep -q '^ARVEDEPLOY_BEFORE_TUNNEL_URL=' "${ENV_FILE}"; then
@@ -339,6 +370,81 @@ tunnel_off() {
   restart_services || true
   ok "Panel kembali ke alamat lamanya"
   "${PANEL}" info
+  if [[ -n "${domain}" ]] && cloudflare_made "${domain}"; then
+    echo
+    if ! has_tty || ! cloudflare_change remove "${domain}"; then
+      echo "Isian Cloudflare untuk ${domain} masih ada. Hapus kapan saja: ${B}arvedeploy cloudflare remove ${domain}${N}"
+    fi
+  fi
+}
+
+# --- hostnames behind Access, filled in through the Cloudflare API --------
+
+CLOUDFLARE_STATE="${ETC_DIR}/cloudflare.json"
+
+panel_tunnel_domain() { sed -n 's/^PANEL_TUNNEL_DOMAIN=//p' "${ETC_DIR}/panel.env" 2>/dev/null | tr -d "'\"" | tail -n1; }
+
+cloudflare_made() { "${API_BIN}" cloudflare list "${CLOUDFLARE_STATE}" 2>/dev/null | grep -Fxq -- "$1"; }
+
+# The token goes through a pipe, so it is in no process list, history, log or
+# file. Fails without changing anything when none is given.
+cloudflare_change() { # add|remove DOMAIN ...
+  local action="$1" token; shift
+  if has_tty; then
+    cat > /dev/tty <<BLOCKEND
+
+${B}Buat token Cloudflare${N} (sekali pakai):
+  1. Buka tautan ini, izinnya sudah terisi:
+     $("${API_BIN}" cloudflare token-url)
+  2. Pastikan ada 4 izin: Cloudflare Tunnel Edit, Access: Apps and
+     Policies Edit, Zone Read, DNS Edit
+  3. Continue to summary > Create Token > Copy
+
+BLOCKEND
+    token="$(ask_secret "Tempel token di sini (tidak tampil, Enter = lewati)")"
+  else
+    token="$(head -c 4096)"
+  fi
+  [[ -n "${token}" ]] || return 1
+  if printf '%s' "${token}" | "${API_BIN}" cloudflare "${action}" "${CLOUDFLARE_STATE}" "$@"; then
+    echo "Token tidak disimpan. Hapus saja di https://dash.cloudflare.com/profile/api-tokens"
+    return 0
+  fi
+  return 1
+}
+
+cmd_cloudflare() {
+  local domain port n
+  domain="$(printf '%s' "${2:-}" | tr 'A-Z' 'a-z')"
+  case "${1:-}" in
+    ""|list) "${API_BIN}" cloudflare list "${CLOUDFLARE_STATE}" ;;
+    add)
+      port="${3:-}"
+      valid_hostname "${domain}" && [[ "${port}" =~ ^[1-9][0-9]{0,4}$ ]] \
+        || fail "usage: arvedeploy cloudflare add DOMAIN PORT [EMAIL]"
+      [[ "${domain}" != "$(panel_tunnel_domain)" ]] || fail "${domain} is the panel; use: arvedeploy panel tunnel ${domain}"
+      cloudflare_change add "${domain}" "${port}" ${4:+--email "$4"} || return 1
+      echo "Menunggu Cloudflare ..."
+      outside_at "${domain}"
+      for n in $(seq 20); do
+        if [[ "$(outside -o /dev/null -w '%{redirect_url}' "https://${domain}/?t=${RANDOM}")" == https://*.cloudflareaccess.com/* ]]; then
+          ok "https://${domain} hanya bisa dibuka setelah login"
+          [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]] || warn "Belum ada layanan yang menjawab di port ${port}"
+          return
+        fi
+        sleep 3
+      done
+      warn "Halaman login belum muncul di https://${domain}; tunggu sebentar lalu buka lagi"
+      return 1
+      ;;
+    remove)
+      [[ -n "${domain}" ]] || fail "usage: arvedeploy cloudflare remove DOMAIN"
+      [[ "${domain}" != "$(panel_tunnel_domain)" ]] || fail "${domain} is the panel; use: arvedeploy panel tunnel off"
+      cloudflare_made "${domain}" || fail "${domain} was not made by arvedeploy"
+      cloudflare_change remove "${domain}"
+      ;;
+    *) fail "usage: arvedeploy cloudflare [list] | add DOMAIN PORT [EMAIL] | remove DOMAIN" ;;
+  esac
 }
 
 # --- read-only key for updates from a private repository ------------------
@@ -869,6 +975,7 @@ main() {
     2fa-off) "${PANEL}" 2fa-off "$@" ;;
     panel) cmd_panel "$@" ;;
     loopback) cmd_loopback "$@" ;;
+    cloudflare) cmd_cloudflare "$@" ;;
     github-pin) cmd_github_pin ;;
     status) cmd_status ;;
     logs) cmd_logs "$@" ;;
