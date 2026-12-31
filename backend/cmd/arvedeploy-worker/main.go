@@ -252,17 +252,26 @@ func main() {
 			logger.Warn("expire GitHub builds", "error", err)
 		}
 	}
-	reconcile()
-	reconcileTicker := time.NewTicker(2 * time.Minute)
-	defer reconcileTicker.Stop()
+	// Next to deployments, not between them: a long build must not keep a
+	// stopped app down, and an app that hangs must not hold up a deploy.
+	go func() {
+		reconcileTicker := time.NewTicker(time.Minute)
+		defer reconcileTicker.Stop()
+		for {
+			reconcile()
+			select {
+			case <-ctx.Done():
+				return
+			case <-reconcileTicker.C:
+			}
+		}
+	}()
 
 	for {
 		select {
 		case <-ctx.Done():
 			logger.Info("arvedeploy-worker stopped")
 			return
-		case <-reconcileTicker.C:
-			reconcile()
 		case <-ticker.C:
 			if _, err := w.ProcessOnce(ctx); err != nil {
 				logger.Warn("job finished with error", "error", err)

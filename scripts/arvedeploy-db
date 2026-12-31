@@ -44,6 +44,17 @@ client() {
   fi
 }
 
+# One app that opens connections without end must not lock the others out:
+# MariaDB allows 151 in all. Counted per user and host; apps use 127.0.0.1.
+limit_connections() {
+  bin="$(client)"
+  "${bin}" --protocol=socket -u root -N <<'SQL' | "${bin}" --protocol=socket -u root
+SELECT CONCAT('ALTER USER ', QUOTE(User), '@', QUOTE(Host), ' WITH MAX_USER_CONNECTIONS 60;')
+FROM mysql.user
+WHERE User LIKE 'arv\_%' AND Host IN ('localhost', '127.0.0.1') AND max_user_connections = 0;
+SQL
+}
+
 create() {
   key="$1"
   name="arv_$(printf '%s' "${key}" | tr '-' '_')"
@@ -66,6 +77,7 @@ GRANT ALL PRIVILEGES ON \`${name}\`.* TO '${name}'@'localhost';
 GRANT ALL PRIVILEGES ON \`${name}\`.* TO '${name}'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL
+  limit_connections || echo "arvedeploy-db: could not limit the connections" >&2
   printf '{"host":"127.0.0.1","port":3306,"database":"%s","username":"%s","password":"%s"}\n' \
     "${name}" "${name}" "${pw}"
 }
@@ -171,7 +183,12 @@ case "${command}" in
       pg-drop) pg_drop "$2" ;;
     esac
     ;;
+  limit)
+    # Run by the installer for the databases made by older versions.
+    [ "$#" -eq 1 ] || fail "usage: limit"
+    limit_connections
+    ;;
   *)
-    fail "usage: create|drop|pg-create|pg-drop <app-key>"
+    fail "usage: create|drop|pg-create|pg-drop <app-key>, or limit"
     ;;
 esac

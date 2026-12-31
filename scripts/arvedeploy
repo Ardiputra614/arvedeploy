@@ -12,6 +12,8 @@ REPO_URL="${ARVEDEPLOY_REPO_URL:-https://github.com/Ardiputra614/ARVEDEPLOY.git}
 NO_RESTART="${ARVEDEPLOY_CLI_NO_RESTART:-}"
 API_BIN="${ARVEDEPLOY_CLI_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
 GITHUB_META_URL="${ARVEDEPLOY_CLI_GITHUB_META_URL:-https://api.github.com/meta}"
+BOOT_DIR="${ARVEDEPLOY_BOOT_DIR:-/var/lib/arvedeploy-boot}"
+SITES_DIR="${ARVEDEPLOY_CLI_SITES_DIR:-/etc/nginx/arvedeploy.d}"
 TUNNEL_WAIT="${ARVEDEPLOY_CLI_TUNNEL_WAIT:-600}"
 
 if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
@@ -121,6 +123,7 @@ ${B}GitHub${N}
 
 ${B}Server${N}
   arvedeploy status                         services, health and version
+  arvedeploy health                         every part and every site, one by one (changes nothing)
   arvedeploy logs [api|worker|nginx|install|backup] [-f]
   arvedeploy domain apps DOMAIN|sslip|off   automatic <project>.DOMAIN addresses
   arvedeploy loopback [allow|deny PORT]     local ports apps may connect to on this server
@@ -167,6 +170,122 @@ cmd_status() {
   [[ -z "${apps}" ]] || ok "Apps domain: <project>.${apps}"
   echo
   "${PANEL}" info 2>/dev/null || true
+}
+
+# "arvedeploy health": one line for each part, so that a fault shows which part
+# it is in. It only reads. Exit code 1 when something is down.
+HEALTH_BAD=0
+HEALTH_WARN=0
+part_ok() { printf '  %s✓%s %-28s %s\n' "${G}" "${N}" "$1" "${2:-}"; }
+part_warn() { HEALTH_WARN=$((HEALTH_WARN + 1)); printf '  %s!%s %-28s %s\n' "${Y}" "${N}" "$1" "${2:-}"; }
+part_bad() { HEALTH_BAD=$((HEALTH_BAD + 1)); printf '  %s✗%s %-28s %s\n' "${R}" "${N}" "$1" "${2:-}"; }
+
+health_service() { # UNIT LABEL
+  local state enabled
+  state="$(systemctl is-active "$1" 2>/dev/null || true)"
+  enabled="$(systemctl is-enabled "$1" 2>/dev/null || true)"
+  if [[ "${state}" != active ]]; then
+    part_bad "$2" "mati (${state:-tidak ada}). Lihat: journalctl -u $1 -n 20"
+  elif [[ "${enabled}" == disabled ]]; then
+    part_warn "$2" "jalan, tapi tidak menyala sendiri setelah reboot (systemctl enable $1)"
+  else
+    part_ok "$2" jalan
+  fi
+}
+
+health_cert() { # FILE: days left, empty when it cannot be read
+  local end
+  end="$(openssl x509 -enddate -noout -in "$1" 2>/dev/null | cut -d= -f2)" || return 0
+  [[ -z "${end}" ]] || echo $((($(date -d "${end}" +%s) - $(date +%s)) / 86400))
+}
+
+health_site() { # CONF
+  local host scheme=http port=80 code cert days
+  host="$(sed -n 's/^ *server_name \([^ ;]*\);.*/\1/p' "$1" | head -n1)"
+  [[ -n "${host}" ]] || return 0
+  cert="$(sed -n 's/^ *ssl_certificate \([^ ;]*\);.*/\1/p' "$1" | head -n1)"
+  [[ -z "${cert}" ]] || { scheme=https port=443; }
+  # The certificate has its own check, so -k only looks at the site itself.
+  code="$(curl -sk -m 8 -o /dev/null -w '%{http_code}' --noproxy "${host}" \
+    --resolve "${host}:${port}:127.0.0.1" "${scheme}://${host}/" 2>/dev/null || true)"
+  case "${code}" in
+    000|"") part_bad "${host}" "tidak menjawab" ;;
+    5??) part_bad "${host}" "menjawab ${code}: aplikasinya mati atau error" ;;
+    *) part_ok "${host}" "menjawab ${code}" ;;
+  esac
+  [[ -n "${cert}" ]] || return 0
+  days="$(health_cert "${cert}")"
+  if [[ -z "${days}" ]]; then part_bad "${host}" "sertifikat HTTPS tidak terbaca"
+  elif ((days < 0)); then part_bad "${host}" "sertifikat HTTPS habis"
+  elif ((days < 14)); then part_warn "${host}" "sertifikat HTTPS habis ${days} hari lagi"; fi
+}
+
+cmd_health() {
+  local svc file name unit port state restarts free mem swap failed out
+  echo "${B}Bagian inti${N}"
+  health_service nginx "Nginx (semua website)"
+  if out="$(nginx -t 2>&1)"; then part_ok "Setelan Nginx" benar
+  else part_bad "Setelan Nginx" "salah: $(grep -m1 emerg <<<"${out}" | sed 's/.*\[emerg\] *//')"; fi
+  health_service arvedeploy-api "Panel"
+  health_service arvedeploy-worker "Pekerja deploy"
+  if curl -fsS -m 3 "${API_URL}/healthz" >/dev/null 2>&1; then part_ok "Panel menjawab"; else part_bad "Panel menjawab" "tidak"; fi
+  if runuser -u postgres -- pg_isready -q >/dev/null 2>&1; then
+    out="$(cd / && runuser -u postgres -- psql -XAtc \
+      "SELECT count(*) || ' dari ' || current_setting('max_connections') || ' sambungan terpakai' FROM pg_stat_activity WHERE backend_type = 'client backend'" 2>/dev/null || true)"
+    part_ok "PostgreSQL" "${out}"
+  else
+    part_bad "PostgreSQL" "tidak menerima sambungan"
+  fi
+  if [[ "$(systemctl is-enabled arvedeploy-apps 2>/dev/null)" == enabled ]]; then part_ok "Nyala sendiri usai reboot" siap
+  else part_bad "Nyala sendiri usai reboot" "tidak aktif (systemctl enable arvedeploy-apps)"; fi
+  health_service arvedeploy-guard "Penjaga log dan disk"
+  health_service arvedeploy-firewall "Pagar port antar aplikasi"
+  # Parts that are not on every server.
+  while read -r unit; do
+    [[ -n "${unit}" ]] || continue
+    svc="${unit%.service}"
+    health_service "${svc}" "${svc}"
+  done < <(systemctl list-unit-files --type=service --no-legend 'mariadb.service' 'cloudflared*.service' 'arveguard*.service' 2>/dev/null \
+    | awk '$2 == "enabled" || $2 == "disabled" {print $1}')
+
+  echo "${B}Aplikasi${N}"
+  for file in "${BOOT_DIR}"/arvedeploy-app-*; do
+    [[ -f "${file}" ]] || continue
+    unit="${file##*/}"
+    port="$(sed -n 4p "${file}")"
+    name="$(grep -lF "127.0.0.1:${port}" "${SITES_DIR}"/*.conf 2>/dev/null | head -n1)"
+    name="${name##*/}"; name="${name#*-}"; name="${name%.conf}"
+    name="${name:-port ${port}}"
+    state="$(systemctl is-active "${unit}" 2>/dev/null || true)"
+    restarts="$(systemctl show -p NRestarts --value "${unit}" 2>/dev/null || true)"
+    if [[ "${state}" != active ]]; then part_bad "${name}" "${state:-mati}, sudah dicoba ulang ${restarts:-0} kali (${unit})"
+    elif ! (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then part_bad "${name}" "jalan tapi tidak menjawab (${unit})"
+    elif ((${restarts:-0} > 5)); then part_warn "${name}" "jalan, pernah mati ${restarts} kali (${unit})"
+    else part_ok "${name}" jalan; fi
+  done
+
+  echo "${B}Website${N}"
+  for file in "${SITES_DIR}"/*.conf; do [[ ! -f "${file}" ]] || health_site "${file}"; done
+  for file in "${SITES_DIR}"/*.conf.broken; do
+    [[ ! -f "${file}" || -f "${file%.broken}" ]] || part_bad "$(basename "${file}" .conf.broken | sed 's/^[^-]*-//')" "disisihkan karena setelan atau sertifikatnya rusak"
+  done
+
+  echo "${B}Server${N}"
+  free="$(df -Pm /var/lib/arvedeploy | awk 'NR == 2 {print $4}')"
+  if ((free < 1024)); then part_bad "Disk" "sisa ${free} MB"
+  elif ((free < 3072)); then part_warn "Disk" "sisa ${free} MB"
+  else part_ok "Disk" "sisa $((free / 1024)) GB"; fi
+  mem="$(awk '/^MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)"
+  swap="$(awk '/^SwapTotal/ {print int($2 / 1024)}' /proc/meminfo)"
+  if ((mem < 150)); then part_bad "Memori" "sisa ${mem} MB, swap ${swap} MB"
+  elif ((mem < 300)); then part_warn "Memori" "sisa ${mem} MB, swap ${swap} MB"
+  else part_ok "Memori" "sisa ${mem} MB, swap ${swap} MB"; fi
+  failed="$(journalctl -k -b --no-pager 2>/dev/null | grep -c 'oom-kill:' || true)"
+  ((${failed:-0} == 0)) || part_warn "Kehabisan memori" "${failed} kejadian sejak server menyala"
+
+  echo
+  if ((HEALTH_BAD > 0)); then echo "${R}${HEALTH_BAD} bagian bermasalah${N}, ${HEALTH_WARN} peringatan"; return 1; fi
+  if ((HEALTH_WARN > 0)); then echo "${G}Semua bagian jalan${N}, ${HEALTH_WARN} peringatan"; else ok "Semua bagian sehat"; fi
 }
 
 cmd_logs() {
@@ -1101,6 +1220,7 @@ main() {
     cloudflare) cmd_cloudflare "$@" ;;
     github-pin) cmd_github_pin ;;
     status) cmd_status ;;
+    health) cmd_health ;;
     logs) cmd_logs "$@" ;;
     domain) cmd_domain "$@" ;;
     toolchain) cmd_toolchain "$@" ;;

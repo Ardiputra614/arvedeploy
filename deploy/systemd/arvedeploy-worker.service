@@ -9,7 +9,7 @@ User=arvedeploy
 Group=arvedeploy
 EnvironmentFile=/etc/arvedeploy/arvedeploy.env
 ExecStart=/opt/arvedeploy/arvedeploy-worker
-Restart=on-failure
+Restart=always
 RestartSec=5
 # A worker restart must not stop deployed native applications. They run as
 # separate arvedeploy-app-* transient units managed by arvedeploy-runtime.
@@ -25,10 +25,14 @@ PrivateTmp=true
 # "arvedeploy-api nginx-site", which runs in this unit's view through sudo; the
 # service user cannot write it. certbot writes certificates as root through the
 # constrained arvedeploy-certbot wrapper.
-ReadWritePaths=/var/lib/arvedeploy /var/log/arvedeploy /run/arvedeploy /etc/nginx/arvedeploy.d
+ReadWritePaths=/var/lib/arvedeploy /var/log/arvedeploy /etc/nginx/arvedeploy.d
+# Empty after every boot; it must never keep the service from starting.
+ReadWritePaths=-/run/arvedeploy
 # Per-app caches created by the runtime helper (root-owned; the service user
 # cannot write here itself).
 ReadWritePaths=-/var/cache/arvedeploy
+# The runtime helper's record of running apps (root-owned as well).
+ReadWritePaths=-/var/lib/arvedeploy-boot
 # "nginx -t" is not run in this view: the helper starts it as its own systemd
 # unit (see backend/internal/nginx/hostrunner.go).
 

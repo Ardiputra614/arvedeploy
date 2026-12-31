@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/arvedeploy/arvedeploy/internal/models"
 )
@@ -21,6 +23,9 @@ type Manager struct {
 	RuntimeBin string
 	// RunSudo prefixes helper calls with `sudo -n` (the worker is unprivileged).
 	RunSudo bool
+
+	portMu   sync.Mutex
+	reserved map[int]time.Time
 }
 
 // MaterializeRelease copies the validated staged artifact for commitSHA into a

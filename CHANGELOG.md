@@ -5,6 +5,31 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Fixed (2026-12): gangguan satu bagian tidak lagi menjatuhkan yang lain
+- Setelah server reboot, semua aplikasi menyala bersamaan lewat
+  `arvedeploy-apps.service`, juga bila panel atau databasenya sedang rusak.
+  API dan worker tidak lagi gagal menyala karena folder `/run/arvedeploy`.
+- Satu situs yang setelan atau sertifikatnya rusak disisihkan (`*.conf.broken`),
+  sehingga Nginx, situs lain, dan deploy lain tetap jalan. Situs itu dipasang
+  lagi otomatis paling lama semenit setelahnya, tanpa HTTPS bila sertifikatnya
+  hilang.
+- Nginx, API, dan worker menyala lagi sendiri bila mati, begitu juga aplikasi
+  yang berhenti tanpa error. Aplikasi yang terus crash dicoba lagi makin jarang,
+  sampai semenit sekali.
+- Pemulihan aplikasi berjalan di samping deploy, beberapa project sekaligus.
+- Saat memori habis, build dihentikan lebih dulu, lalu aplikasi. Nginx dan
+  database paling akhir.
+- Log aplikasi dipotong di 50 MB. Saat disk tinggal 1,5 GB, cache build dan
+  jurnal lama dibersihkan sendiri.
+- Satu aplikasi paling banyak memakai 60 sambungan MariaDB.
+- Update yang gagal kembali sendiri ke versi sebelumnya.
+- Sandbox aplikasi lebih ketat. Aplikasi yang sedang jalan memakainya setelah
+  direstart atau di-deploy sekali.
+
+### Added (2026-12): `arvedeploy health`
+- Memeriksa layanan inti, tiap aplikasi, tiap website, sertifikat, disk, dan
+  memori satu per satu tanpa mengubah apa pun.
+
 ### Added (2026-12): cadangan harian lengkap dengan uji pulih
 - `arvedeploy backup setup|status|now|verify|off`. Perintah lama
   `backup drive ...` tetap jalan.

@@ -1,0 +1,14 @@
+[Unit]
+Description=ARVEDEPLOY apps: start them after boot
+# On its own: the apps come back even when the panel, its worker or its
+# database does not. The databases are only waited for, not required.
+After=network.target local-fs.target arvedeploy-firewall.service postgresql.service mariadb.service
+Before=arvedeploy-worker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/arvedeploy-runtime boot
+
+[Install]
+WantedBy=multi-user.target

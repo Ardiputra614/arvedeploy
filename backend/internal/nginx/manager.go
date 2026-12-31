@@ -304,6 +304,7 @@ func (m *Manager) ApplySiteConfig(ctx context.Context, siteName string, cfg Site
 		rollback()
 		return fmt.Errorf("nginx reload failed (rolled back): %w", err)
 	}
+	_ = os.Remove(targetPath + brokenSuffix)
 	return nil
 }
 
@@ -323,6 +324,7 @@ func (m *Manager) RemoveSiteConfig(ctx context.Context, siteName string) error {
 		return errors.New("nginx command runner is not configured")
 	}
 	targetPath := filepath.Join(m.SitesDir, siteName+".conf")
+	_ = os.Remove(targetPath + brokenSuffix)
 	backupBytes, err := os.ReadFile(targetPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

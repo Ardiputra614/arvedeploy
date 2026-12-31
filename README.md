@@ -173,6 +173,7 @@ arvedeploy help                      # daftar perintah
 arvedeploy info                      # alamat panel, domain, email owner
 arvedeploy password                  # reset password owner (Enter = dibuat otomatis)
 arvedeploy status                    # status layanan, health check, versi
+arvedeploy health                    # periksa tiap bagian dan tiap website, tanpa mengubah apa pun
 arvedeploy logs api -f               # log live: api | worker | nginx | install
 arvedeploy connect github            # hubungkan GitHub App (login GitHub, repo, auto deploy)
 arvedeploy disconnect github
@@ -285,6 +286,18 @@ Catatan:
 
 Detail: [docs/SECURITY.md](docs/SECURITY.md).
 
+### Bila satu bagian rusak
+
+| Yang rusak | Yang ikut berhenti |
+|---|---|
+| Satu aplikasi crash, macet, atau boros memori/CPU | Hanya website itu |
+| Setelan Nginx atau sertifikat satu website | Hanya website itu |
+| Panel, worker, atau database panel | Panel dan deploy; semua website tetap jalan |
+| Update ARVEDEPLOY gagal | Tidak ada; versi sebelumnya dipasang lagi |
+| Server reboot | Semua, sampai menyala lagi; aplikasi menyala sendiri |
+
+`arvedeploy health` menunjukkan bagian mana yang bermasalah. Yang tetap dipakai bersama di satu server: mesinnya, jaringannya, Nginx, dan database lokal. Detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ---
 
 ## 🔧 Operasional
@@ -293,6 +306,7 @@ Detail: [docs/SECURITY.md](docs/SECURITY.md).
 
 ```bash
 arvedeploy status
+arvedeploy health
 arvedeploy logs api -f
 arvedeploy logs worker -f
 systemctl list-units 'arvedeploy-app-*'      # proses aplikasi

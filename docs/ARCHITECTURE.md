@@ -84,13 +84,35 @@ entrypoint, dan environment file, lalu membuat transient systemd unit dengan:
 - `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`,
   `RestrictSUIDSGID`, `CapabilityBoundingSet=`, `RestrictNamespaces`,
   `PrivateDevices`, `PrivateIPC`;
-- `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`, `Restart=on-failure`,
+- `MemoryMax=512M`, `CPUQuota=80%`, `TasksMax=256`, `Restart=always`,
   `UMask=0007`; state dibagi antar release lewat ACL default group project.
 
 Environment aplikasi berada di file mode `0600` di luar release directory.
 Control-plane env (`/etc/arvedeploy/arvedeploy.env`) dan secret tidak pernah
 diwariskan. Aset static `react-static` sengaja world-readable karena disajikan
 Nginx.
+
+### 4.1.1 Gangguan yang tidak menjalar
+- **Reboot:** helper mencatat cara menyalakan tiap aplikasi di
+  `/var/lib/arvedeploy-boot` (hanya root yang menulis). `arvedeploy-apps.service`
+  menyalakan semuanya bersamaan, tanpa menunggu worker atau database panel.
+- **Pemulihan:** worker memeriksa semua project saat menyala dan tiap menit,
+  empat project sekaligus, di samping deploy. Project yang sedang di-deploy
+  dilewati.
+- **Nginx:** sebelum Nginx menyala, `arvedeploy-api nginx-guard` menjalankan
+  `nginx -t` dan menyisihkan situs project yang membuatnya gagal menjadi
+  `*.conf.broken`. Hal yang sama dilakukan bila situs rusak menghalangi deploy
+  project lain. Kesalahan di luar `/etc/nginx/arvedeploy.d` tidak disentuh.
+  Worker memasang lagi situs yang disisihkan.
+- **Memori dan CPU:** aplikasi berada di `arvedeploy-apps.slice`, build di
+  `arvedeploy-build.slice` dengan bobot CPU kecil. `OOMScoreAdjust`: build 800,
+  terminal 500, aplikasi 300, API/worker 0, Nginx/MariaDB/cloudflared -600.
+- **Disk:** `arvedeploy-guard.service` memotong log aplikasi di atas 50 MB dan
+  membersihkan cache build serta jurnal saat disk tinggal 1,5 GB.
+- **Database:** paling banyak 50 sambungan PostgreSQL dan 60 sambungan MariaDB
+  per project.
+- **Update:** installer menyimpan versi yang jalan di `/opt/arvedeploy/previous`
+  dan memasangnya lagi bila versi baru tidak menjawab.
 
 ### 4.2 Isolasi build dari source
 Worker memanggil `arvedeploy-build` lewat sudo. Helper hanya menerima perintah
