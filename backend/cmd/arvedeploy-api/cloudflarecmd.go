@@ -15,7 +15,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/cloudflare"
 )
 
-const cloudflareUsage = "usage: cloudflare add STATE HOST PORT [--open PATH/*]... [--email EMAIL] [--yes] | remove STATE HOST [--yes] | list STATE | lookup HOST | token-url"
+const cloudflareUsage = "usage: cloudflare add STATE HOST PORT [--open PATH/*]... [--email EMAIL] [--yes] | remove STATE HOST [--yes] | list STATE | token-url"
 
 // cloudflareCommand is the root-only half of "arvedeploy cloudflare". The API
 // token comes on stdin, never as an argument, and is not written anywhere.
@@ -27,9 +27,6 @@ func cloudflareCommand(args []string, stdin io.Reader, stdout io.Writer) error {
 	switch {
 	case len(args) == 1 && args[0] == "token-url":
 		fmt.Fprintln(stdout, cloudflare.TokenURL())
-		return nil
-	case len(args) == 2 && args[0] == "lookup":
-		fmt.Fprintln(stdout, cloudflare.Lookup(ctx, args[1]))
 		return nil
 	case len(args) == 2 && args[0] == "list":
 		state, err := cloudflare.LoadState(args[1])
