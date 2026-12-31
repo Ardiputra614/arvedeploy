@@ -70,6 +70,9 @@ if [[ "${VERIFY_ONLY}" -eq 1 ]]; then
   if [[ -d "${WORK_DIR}/postgres_apps" ]]; then
     echo "postgresql databases: $(find "${WORK_DIR}/postgres_apps" -name 'arv_*.dump' | wc -l)"
   fi
+  if [[ -d "${WORK_DIR}/databases" ]]; then
+    echo "project databases (restored by hand, see docs/BACKUP_RESTORE.md): $(find "${WORK_DIR}/databases" -name '*.dump' | wc -l)"
+  fi
   echo "Backup verified: ${ARCHIVE_PATH}"
   exit 0
 fi

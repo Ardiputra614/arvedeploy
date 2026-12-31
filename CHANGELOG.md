@@ -5,6 +5,18 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): cadangan harian lengkap dengan uji pulih
+- `arvedeploy backup setup|status|now|verify|off`. Perintah lama
+  `backup drive ...` tetap jalan.
+- Database PostgreSQL luar yang alamatnya ada di Environment project (Supabase,
+  Aiven) kini ikut tercadang.
+- Uji pulih otomatis tiap minggu ke database sementara, dengan pembandingan
+  jumlah tabel dan baris.
+- Peringatan di panel bila cadangan gagal, tidak lengkap, lebih tua dari 26
+  jam, atau uji pulih gagal.
+- Sisa disk diperiksa sebelum mencadangkan; jadwal pindah ke 03.20 WIB dengan
+  prioritas CPU dan disk paling rendah.
+
 ### Fixed (2026-12): setup Cloudflare berhenti padahal isiannya sudah benar
 - `arvedeploy panel tunnel` dan `arvedeploy cloudflare add` tidak lagi terjebak
   jawaban DNS lama di server saat alamatnya baru dibuat. Bila pemeriksaan belum

@@ -13,7 +13,7 @@ import (
 	"github.com/arvedeploy/arvedeploy/internal/drivebackup"
 )
 
-// driveCommand is the root-only half of "arvedeploy backup drive":
+// driveCommand is the root-only half of "arvedeploy backup":
 //
 //	arvedeploy-api drive connect <config>          client ID and secret as JSON on stdin
 //	arvedeploy-api drive upload <config> <file>    upload, then delete old backups
@@ -44,7 +44,7 @@ func driveCommand(args []string, stdin io.Reader, stdout io.Writer) error {
 	case len(args) == 3 && args[0] == "upload":
 		cfg, err := drivebackup.Load(args[1])
 		if err != nil {
-			return errors.New("Google Drive is not connected (arvedeploy backup drive connect)")
+			return errors.New("Google Drive is not connected (arvedeploy backup setup)")
 		}
 		size, err := client.Upload(ctx, cfg, args[2])
 		// The folder may have been created just now.
