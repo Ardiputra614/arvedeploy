@@ -5,6 +5,15 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): isian Cloudflare dibuat otomatis
+- `arvedeploy panel tunnel DOMAIN` meminta satu token Cloudflare lalu membuat
+  Access, alamat di tunnel, dan DNS sendiri, setelah menampilkan rencananya.
+  Isian yang sudah ada tidak diubah, dan token tidak disimpan.
+- `arvedeploy cloudflare add DOMAIN PORT` melakukan hal yang sama untuk layanan
+  lokal lain; `arvedeploy cloudflare remove DOMAIN` menghapus hanya yang
+  dibuatnya sendiri.
+- Isi tunnel sebelum diubah disimpan di `/etc/arvedeploy/cloudflare-backup/`.
+
 ### Added (2026-12): panel di balik Cloudflare Tunnel dan Access
 - `arvedeploy panel tunnel DOMAIN` memindahkan panel ke belakang Cloudflare
   Access. Perintahnya menunjukkan isian Cloudflare, memeriksa hasilnya, dan

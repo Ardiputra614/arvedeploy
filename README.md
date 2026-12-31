@@ -133,9 +133,30 @@ Panel tidak punya port yang terbuka sama sekali; yang bisa membukanya hanya akun
 arvedeploy panel tunnel panel.domainmu.com
 ```
 
-Perintah ini menunjukkan persis apa yang diisi di Cloudflare. Jalankan lagi setelah diisi. Port lama baru ditutup setelah kamu berhasil login lewat alamat baru, dan `arvedeploy update` tidak membukanya lagi. Webhook GitHub App ikut dipindahkan otomatis. `cloudflared` harus berjalan di server yang sama.
+Perintah ini meminta satu token Cloudflare, lalu membuat sendiri login Access, alamat di tunnel, dan DNS-nya. Yang akan dibuat ditampilkan dulu dan baru dikerjakan setelah kamu menjawab `y`. Alamat, aplikasi, dan DNS lain tidak diubah. Port lama baru ditutup setelah kamu berhasil login lewat alamat baru, dan `arvedeploy update` tidak membukanya lagi. Webhook GitHub App ikut dipindahkan. Perintahnya aman dijalankan ulang.
 
-Mundur, misalnya saat Cloudflare bermasalah (lewat SSH): `arvedeploy panel tunnel off`.
+`cloudflared` harus sudah berjalan di server yang sama memakai token (tunnel yang dikelola dari Zero Trust). Untuk tunnel yang diatur lewat `config.yml`, atau bila token dilewati dengan Enter, perintah ini menampilkan isian yang harus dibuat sendiri.
+
+Izin token, sudah terisi lewat tautan yang ditampilkan perintahnya:
+
+| Bagian | Izin | |
+|---|---|---|
+| Account | Cloudflare Tunnel | Edit |
+| Account | Access: Apps and Policies | Edit |
+| Zone | Zone | Read |
+| Zone | DNS | Edit |
+
+Token diketik tersembunyi, tidak disimpan, dan boleh dihapus setelah selesai. Isi **TTL** dengan hari ini sampai besok supaya mati sendiri.
+
+Mundur, misalnya saat Cloudflare bermasalah (lewat SSH): `arvedeploy panel tunnel off`. Panel langsung kembali ke alamat lama; menghapus isian Cloudflare-nya memakai token lagi dan boleh dilewati.
+
+Layanan lain di server ini bisa memakai cara yang sama:
+
+```bash
+arvedeploy cloudflare add link.domainmu.com 889   # halaman login di depan port lokal 889
+arvedeploy cloudflare                             # yang dibuat lewat perintah ini
+arvedeploy cloudflare remove link.domainmu.com    # hapus hanya yang dibuat sendiri
+```
 
 ### Login dua langkah
 
@@ -158,6 +179,8 @@ arvedeploy disconnect github
 arvedeploy 2fa-off                   # matikan login dua langkah (autentikator hilang)
 arvedeploy panel https panel.domainmu.com   # panel hanya lewat HTTPS (atau: off)
 arvedeploy panel port 8888           # atau: random | classic | reset-entry
+arvedeploy panel tunnel panel.domainmu.com  # panel di balik Cloudflare Access (atau: off)
+arvedeploy cloudflare add link.domainmu.com 889   # layanan lokal lain di balik login Cloudflare
 arvedeploy loopback                  # port lokal yang boleh dipakai aplikasi (allow | deny PORT)
 arvedeploy domain apps sslip         # alamat otomatis <project>.<IP>.sslip.io
 arvedeploy domain apps apps.domainmu.com

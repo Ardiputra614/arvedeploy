@@ -58,6 +58,13 @@ Least privilege, secure defaults, defense in depth, secret minimization, immutab
   orang. Pengecualiannya hanya `/api/v1/webhooks/` dan `/api/v1/ci/`, yang
   diverifikasi lewat tanda tangan GitHub. Port publik dan aturan `ufw`-nya
   dihapus setelah satu login lewat Access benar-benar sampai ke panel.
+- Token API Cloudflare untuk `arvedeploy panel tunnel` dan `arvedeploy cloudflare`
+  dibaca tersembunyi dan diteruskan lewat pipe, jadi tidak ada di riwayat
+  perintah, daftar proses, log, atau file. Login Access dibuat sebelum alamatnya
+  hidup. Semua yang menghalangi (DNS terpakai, alamat tunnel terpakai, aplikasi
+  Access yang terbuka) diperiksa sebelum ada yang diubah. Yang dibuat dicatat
+  tanpa rahasia di `/etc/arvedeploy/cloudflare.json` (root, 0600), dan hanya itu
+  yang bisa dihapus lagi.
 - `arvedeploy update-key` membuat kunci SSH di `/etc/arvedeploy/update_key`
   (root, 0600) untuk dipasang sebagai deploy key baca-saja. Host key GitHub
   diambil lewat HTTPS dari API GitHub dan selalu diperiksa.
