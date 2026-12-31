@@ -111,6 +111,7 @@ arvedeploy info                  # tampilkan alamat panel lagi
 arvedeploy panel port 8888       # pindah ke port 8888 (atau: random)
 arvedeploy panel reset-entry     # kode masuk baru; link lama tidak berlaku
 arvedeploy panel classic         # panel di port 80 tanpa kode masuk
+arvedeploy panel tunnel DOMAIN   # panel hanya lewat Cloudflare Tunnel dan Access
 ```
 
 ### Panel lewat HTTPS
@@ -123,6 +124,18 @@ arvedeploy password                         # ganti password yang pernah lewat h
 ```
 
 Port panel tetap sama dan hanya menerima HTTPS; alamat `http://` lama dialihkan otomatis. Webhook GitHub lama tetap diterima. Kembali ke http: `arvedeploy panel https off`.
+
+### Panel lewat Cloudflare Tunnel dan Access
+
+Panel tidak punya port yang terbuka sama sekali; yang bisa membukanya hanya akun yang lolos Cloudflare Access.
+
+```bash
+arvedeploy panel tunnel panel.domainmu.com
+```
+
+Perintah ini menunjukkan persis apa yang diisi di Cloudflare. Jalankan lagi setelah diisi. Port lama baru ditutup setelah kamu berhasil login lewat alamat baru, dan `arvedeploy update` tidak membukanya lagi. Webhook GitHub App ikut dipindahkan otomatis. `cloudflared` harus berjalan di server yang sama.
+
+Mundur, misalnya saat Cloudflare bermasalah (lewat SSH): `arvedeploy panel tunnel off`.
 
 ### Login dua langkah
 
@@ -237,6 +250,7 @@ Catatan:
 - Port aplikasi `30000–39999` hanya bisa diakses lewat Nginx (firewall nftables `arvedeploy-firewall`).
 - Aplikasi, build, dan terminal tidak bisa membuka API panel, SSH, atau aplikasi project lain lewat `localhost`; yang terbuka hanya DNS, Nginx, PostgreSQL, MariaDB, Redis, dan port miliknya sendiri. Butuh layanan lokal lain (mis. Meilisearch)? `arvedeploy loopback allow 7700`.
 - Layanan panel tidak bisa menulis konfigurasi Nginx. Helper root menyusunnya dari nilai yang sudah diperiksa.
+- Login aplikasi bisa dijaga ArveGuard: konfigurasi tiap aplikasi (bukan situs statis) memuat `/etc/nginx/arveguard.d/DOMAIN/*.conf`, folder yang hanya bisa ditulis root. Tanpa folder itu tidak ada yang berubah.
 - Login dibatasi per IP dan per akun, dengan login dua langkah opsional.
 - Build berjalan di sandbox systemd terpisah sebagai user sementara per build (`MemoryMax=1G`, `CPUQuota=200%`, batas waktu 20 menit), dengan perintah tetap per jenis project.
 - Deploy, rollback, dan restart memakai lock per project, sehingga tidak saling menimpa konfigurasi Nginx.

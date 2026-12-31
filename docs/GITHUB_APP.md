@@ -311,5 +311,6 @@ versi lain yang sudah terpasang.
 | Push tidak memicu deploy | Webhook URL/secret salah (lihat *Recent Deliveries* di GitHub App), atau branch project tidak sama dengan branch yang di-push |
 | Build gagal "installation ... is no longer linked" | App dicopot dari akun tersebut; pasang lagi lalu sinkronkan |
 | Panel menjawab 404 | Buka alamat lengkap dengan kode masuk (`arvedeploy info`) |
+| Webhook gagal setelah `arvedeploy panel tunnel` | Aplikasi Access untuk path `api/v1/webhooks/*` harus Bypass untuk Everyone; cek dengan menjalankan perintah itu lagi |
 | Webhook berhenti setelah panel pindah port | Perbarui Webhook URL (dan Callback/Setup URL) di pengaturan GitHub App ke alamat baru |
 | Lupa password owner | `arvedeploy password` |

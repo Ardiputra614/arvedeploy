@@ -132,6 +132,9 @@ server {
     # Nginx defaults to 1 MB; uploads in Laravel/WordPress apps need more.
     client_max_body_size 64m;
     location / {
+        # Login door set up by ArveGuard, if this server has one. Only root
+        # can write this folder; without it the line does nothing.
+        include /etc/nginx/arveguard.d/{{.Hostname}}/*.conf;
 {{- template "proxy" .}}
     }
 {{- end}}

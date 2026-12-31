@@ -14,6 +14,9 @@
 #   arvedeploy-panel https off         back to plain HTTP
 #   arvedeploy-panel disable           classic mode: panel on port 80 at the
 #                                      server's IP and domain
+#   arvedeploy-panel tunnel-open DOMAIN | tunnel-only | tunnel-off
+#                                      panel behind a Cloudflare Tunnel and
+#                                      Access; use "arvedeploy panel tunnel"
 #   arvedeploy-panel apply             re-render nginx from the saved settings
 #   arvedeploy-panel 2fa-off [EMAIL]   turn off two-step login for the owner (or
 #                                      EMAIL) after losing the authenticator
@@ -30,6 +33,11 @@
 # With HTTPS on, plain http:// requests to the panel are redirected to the
 # HTTPS address and never reach the panel. The one exception is the signed
 # GitHub webhook, which GitHub does not resend after a redirect.
+#
+# Behind a tunnel the panel listens on 127.0.0.1 only, for cloudflared on this
+# server, and nginx asks the API for every request whether Cloudflare Access
+# let it through. Only the two paths signed by GitHub skip that. The public
+# port and its firewall rule stay as they are until "tunnel-only".
 set -euo pipefail
 
 PANEL_ENV="${ARVEDEPLOY_PANEL_ENV:-/etc/arvedeploy/panel.env}"
@@ -40,6 +48,8 @@ SITE_LINK="${NGINX_DIR}/sites-enabled/arvedeploy.conf"
 MAP="${NGINX_DIR}/conf.d/arvedeploy-panel.conf"
 CATCHALL="${NGINX_DIR}/sites-available/arvedeploy-default.conf"
 CATCHALL_LINK="${NGINX_DIR}/sites-enabled/arvedeploy-default.conf"
+TUNNEL_SITE="${NGINX_DIR}/sites-available/arvedeploy-tunnel.conf"
+TUNNEL_LINK="${NGINX_DIR}/sites-enabled/arvedeploy-tunnel.conf"
 NO_RELOAD="${ARVEDEPLOY_PANEL_NO_RELOAD:-}"
 ENV_FILE="${ARVEDEPLOY_ENV_FILE:-/etc/arvedeploy/arvedeploy.env}"
 API_BIN="${ARVEDEPLOY_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
@@ -54,6 +64,9 @@ fail() {
 [[ "$(id -u)" -eq 0 || -n "${ARVEDEPLOY_PANEL_ENV:-}" ]] || fail "run as root (sudo)"
 
 MODE="" PORT="" ENTRY="" SECRET="" HTTPS_DOMAIN=""
+# TUNNEL_DOMAIN is set once a tunnel is being set up. MODE becomes "tunnel"
+# when it is the only way in; MODE_BEFORE is what "tunnel-off" goes back to.
+TUNNEL_DOMAIN="" TUNNEL_PORT="" TUNNEL_CHECK="" MODE_BEFORE=""
 load() {
   [[ -f "${PANEL_ENV}" ]] || return 0
   # Plain KEY=value lines written by save(); never sourced.
@@ -62,6 +75,10 @@ load() {
   ENTRY="$(sed -n 's/^PANEL_ENTRY=\([a-z0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
   SECRET="$(sed -n 's/^PANEL_SECRET=\([a-f0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
   HTTPS_DOMAIN="$(sed -n 's/^PANEL_HTTPS_DOMAIN=\([a-z0-9.-]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
+  TUNNEL_DOMAIN="$(sed -n 's/^PANEL_TUNNEL_DOMAIN=\([a-z0-9.-]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
+  TUNNEL_PORT="$(sed -n 's/^PANEL_TUNNEL_PORT=\([0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
+  TUNNEL_CHECK="$(sed -n 's/^PANEL_TUNNEL_CHECK=\([a-f0-9]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
+  MODE_BEFORE="$(sed -n 's/^PANEL_MODE_BEFORE=\([a-z]*\)$/\1/p' "${PANEL_ENV}" | head -n1)"
 }
 
 save() {
@@ -69,6 +86,8 @@ save() {
   umask 077
   printf 'PANEL_MODE=%s\nPANEL_PORT=%s\nPANEL_ENTRY=%s\nPANEL_SECRET=%s\nPANEL_HTTPS_DOMAIN=%s\n' \
     "${MODE}" "${PORT}" "${ENTRY}" "${SECRET}" "${HTTPS_DOMAIN}" > "${PANEL_ENV}.tmp"
+  [[ -z "${TUNNEL_DOMAIN}" ]] || printf 'PANEL_TUNNEL_DOMAIN=%s\nPANEL_TUNNEL_PORT=%s\nPANEL_TUNNEL_CHECK=%s\nPANEL_MODE_BEFORE=%s\n' \
+    "${TUNNEL_DOMAIN}" "${TUNNEL_PORT}" "${TUNNEL_CHECK}" "${MODE_BEFORE}" >> "${PANEL_ENV}.tmp"
   mv "${PANEL_ENV}.tmp" "${PANEL_ENV}"
 }
 
@@ -186,12 +205,124 @@ enable_tls() { # FILE
   mv "${out}" "$1"
 }
 
+# The paths GitHub calls, signed by GitHub instead of a login. EXTRA is added
+# to each (auth_request off behind Access); PROTO is the visitor's protocol.
+github_paths() { # EXTRA PROTO
+  local path limit
+  for path in webhooks ci; do
+    [[ "${path}" == ci ]] && limit=256m || limit=25m
+    echo ""
+    echo "    location ^~ /api/v1/${path}/ {"
+    [[ -z "$1" ]] || echo "        $1"
+    echo "        client_max_body_size ${limit};"
+    [[ "${path}" != ci ]] || echo "        proxy_read_timeout 300s;"
+    echo "        proxy_pass http://127.0.0.1:8080;"
+    echo "        proxy_http_version 1.1;"
+    echo "        proxy_set_header Host \$host;"
+    echo "        proxy_set_header X-Real-IP \$remote_addr;"
+    echo "        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;"
+    echo "        proxy_set_header X-Forwarded-Proto $2;"
+    echo "    }"
+  done
+}
+
+# The panel for cloudflared: 127.0.0.1 only, no entry path, every request
+# checked against Cloudflare Access by the API. auth_request stands at server
+# level, so a location added to the template later is covered as well.
+render_tunnel() {
+  local tmp block path
+  tmp="$(mktemp)"
+  block="$(mktemp)"
+  {
+    cat <<NGINX
+    server_name ${TUNNEL_DOMAIN};
+
+    # Cloudflare names the visitor; only cloudflared can connect here.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header CF-Connecting-IP;
+
+    auth_request /__arvedeploy/access;
+    error_page 403 = @arvedeploy_no_access;
+    location = /__arvedeploy/access {
+        internal;
+        auth_request off;
+        proxy_pass http://127.0.0.1:8080/internal/access/check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host 127.0.0.1;
+    }
+    location @arvedeploy_no_access {
+        auth_request off;
+        default_type text/plain;
+        add_header Cache-Control "no-store" always;
+        return 403 "Buka panel ini lewat login Cloudflare Access.\n";
+    }
+NGINX
+    # "arvedeploy panel tunnel" reads these through Cloudflare to see that the
+    # tunnel ends at this server and that Access leaves GitHub's paths open.
+    for path in webhooks ci; do
+      echo ""
+      echo "    location = /api/v1/${path}/arvedeploy-check {"
+      echo "        auth_request off;"
+      echo "        default_type text/plain;"
+      echo "        add_header Cache-Control \"no-store\" always;"
+      echo "        return 200 \"${TUNNEL_CHECK}\";"
+      echo "    }"
+    done
+    github_paths "auth_request off;" https
+  } > "${block}"
+  awk -v port="${TUNNEL_PORT}" -v block="${block}" '
+    /listen 80 default_server;/ { print "    listen 127.0.0.1:" port ";"; next }
+    /^    server_name _;/ { while ((getline line < block) > 0) print line; next }
+    # Visitors reach Cloudflare over HTTPS; the last hop never leaves the server.
+    /X-Forwarded-Proto \$scheme;/ { sub(/\$scheme/, "https") }
+    /^ *# panel-hsts$/ { sub(/# panel-hsts/, "add_header Strict-Transport-Security \"max-age=31536000\" always;") }
+    { print }
+  ' "${TEMPLATE}" > "${tmp}"
+  rm -f "${block}"
+  [[ "$(grep -c '^    listen ' "${tmp}")" -eq 1 && "$(grep -c "^    listen 127.0.0.1:${TUNNEL_PORT};" "${tmp}")" -eq 1 \
+    && "$(grep -c '^    auth_request /__arvedeploy/access;' "${tmp}")" -eq 1 && "$(grep -c 'auth_request off;' "${tmp}")" -eq 6 ]] \
+    || fail "template did not render (tunnel)"
+  install -m 0640 "${tmp}" "${TUNNEL_SITE}"
+  rm -f "${tmp}"
+  ln -sf "${TUNNEL_SITE}" "${TUNNEL_LINK}"
+}
+
+# Port 80 keeps serving app domains and ACME challenges; anything else (the
+# bare IP, unknown names) gets no answer instead of the panel.
+render_catchall() {
+  cat > "${CATCHALL}" <<'NGINX'
+# Managed by ARVEDEPLOY (arvedeploy-panel). Port 80 catch-all: the panel is not
+# on port 80, so unknown hosts and the bare IP get no answer.
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+    location / {
+        return 444;
+    }
+}
+NGINX
+  ln -sf "${CATCHALL}" "${CATCHALL_LINK}"
+}
+
 # Writes the panel site for the saved mode. Every gated location returns 404
 # unless the entry cookie matches. (A map in http context would need a larger
 # map_hash_bucket_size for the long secret; this changes nothing global.)
 render() {
   [[ -f "${TEMPLATE}" ]] || fail "template ${TEMPLATE} not found; re-run install.sh"
-  local tmp tls="" cookie_flags="HttpOnly; SameSite=Lax"
+  local tmp github tls="" cookie_flags="HttpOnly; SameSite=Lax"
+  if [[ -n "${TUNNEL_DOMAIN}" ]]; then render_tunnel; else rm -f "${TUNNEL_LINK}" "${TUNNEL_SITE}"; fi
+  if [[ "${MODE}" == tunnel ]]; then
+    rm -f "${SITE_LINK}" "${SITE}" "${MAP}"
+    render_catchall
+    reload_nginx
+    return
+  fi
   tmp="$(mktemp)"
   if [[ -n "${HTTPS_DOMAIN}" ]]; then
     if have_cert "${HTTPS_DOMAIN}"; then
@@ -202,7 +333,10 @@ render() {
     fi
   fi
   if [[ "${MODE}" == port ]]; then
-    awk -v port="${PORT}" -v entry="${ENTRY}" -v secret="${SECRET}" -v flags="${cookie_flags}" '
+    github="$(mktemp)"
+    # GitHub cannot carry the entry cookie.
+    github_paths "" '$scheme' > "${github}"
+    awk -v port="${PORT}" -v entry="${ENTRY}" -v secret="${SECRET}" -v flags="${cookie_flags}" -v github="${github}" '
       /listen 80 default_server;/ {
         print "    listen " port ";"
         print "    listen [::]:" port ";"
@@ -218,29 +352,7 @@ render() {
         print "        return 302 /;"
         print "    }"
         print ""
-        print "    # GitHub cannot carry the entry cookie; webhooks are signed instead."
-        print "    location ^~ /api/v1/webhooks/ {"
-        print "        client_max_body_size 25m;"
-        print "        proxy_pass http://127.0.0.1:8080;"
-        print "        proxy_http_version 1.1;"
-        print "        proxy_set_header Host $host;"
-        print "        proxy_set_header X-Real-IP $remote_addr;"
-        print "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"
-        print "        proxy_set_header X-Forwarded-Proto $scheme;"
-        print "    }"
-        print ""
-        print "    # Finished builds from GitHub Actions, proven by a signed GitHub"
-        print "    # identity token instead of the entry cookie."
-        print "    location ^~ /api/v1/ci/ {"
-        print "        client_max_body_size 256m;"
-        print "        proxy_read_timeout 300s;"
-        print "        proxy_pass http://127.0.0.1:8080;"
-        print "        proxy_http_version 1.1;"
-        print "        proxy_set_header Host $host;"
-        print "        proxy_set_header X-Real-IP $remote_addr;"
-        print "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"
-        print "        proxy_set_header X-Forwarded-Proto $scheme;"
-        print "    }"
+        while ((getline line < github) > 0) print line
         next
       }
       /^    location \/ \{/ || /^    location \/api\/ \{/ || /^    location ~ \^\/api\/v1\/deployments\// || /^    location ~ \^\/api\/v1\/projects\// {
@@ -250,28 +362,11 @@ render() {
       }
       { print }
     ' "${TEMPLATE}" > "${tmp}"
+    rm -f "${github}"
     grep -q "listen ${PORT};" "${tmp}" || fail "template did not render (listen)"
     [[ "$(grep -c 'cookie_arvedeploy_entry !=' "${tmp}")" -eq 4 ]] || fail "template did not render (gates)"
     rm -f "${MAP}"
-    # Port 80 keeps serving app domains and ACME challenges; anything else
-    # (the bare IP, unknown names) gets no answer instead of the panel.
-    cat > "${CATCHALL}" <<'NGINX'
-# Managed by ARVEDEPLOY (arvedeploy-panel). Port 80 catch-all: the panel is on
-# its own port, so unknown hosts and the bare IP get no answer.
-server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
-    server_name _;
-
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-    }
-    location / {
-        return 444;
-    }
-}
-NGINX
-    ln -sf "${CATCHALL}" "${CATCHALL_LINK}"
+    render_catchall
   else
     cp "${TEMPLATE}" "${tmp}"
     rm -f "${MAP}" "${CATCHALL_LINK}" "${CATCHALL}"
@@ -285,14 +380,17 @@ NGINX
   install -m 0640 "${tmp}" "${SITE}"
   rm -f "${tmp}"
   ln -sf "${SITE}" "${SITE_LINK}"
+  reload_nginx
+}
 
+reload_nginx() {
   [[ -z "${NO_RELOAD}" ]] || return 0
   local log
   log="$(mktemp)"
   if ! nginx -t 2>"${log}"; then
     if grep -q "duplicate default server" "${log}"; then
       # Another site owns the default server on port 80: keep it.
-      if [[ "${MODE}" == port ]]; then
+      if [[ "${MODE}" != classic ]]; then
         rm -f "${CATCHALL_LINK}" "${CATCHALL}"
       else
         sed -i 's/listen 80 default_server;/listen 80;/' "${SITE}"
@@ -313,6 +411,72 @@ open_firewall() {
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
     ufw allow "${PORT}/tcp" >/dev/null && echo "ufw: allowed ${PORT}/tcp"
   fi
+}
+
+close_firewall() {
+  command -v ufw >/dev/null 2>&1 && [[ -n "${PORT}" ]] || return 0
+  ufw delete allow "${PORT}/tcp" >/dev/null 2>&1 || true
+}
+
+not_behind_tunnel() {
+  [[ "${MODE}" != tunnel ]] || fail "the panel is behind a tunnel (${TUNNEL_DOMAIN}); first run: arvedeploy panel tunnel off"
+}
+
+valid_domain() {
+  [[ "${#1}" -le 253 && "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]
+}
+
+tunnel_open() { # DOMAIN
+  load
+  local domain
+  domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  valid_domain "${domain}" || fail "not a valid domain: $1"
+  if [[ "${MODE}" == tunnel ]]; then
+    [[ "${domain}" == "${TUNNEL_DOMAIN}" ]] || not_behind_tunnel
+  else
+    [[ -n "${MODE}" ]] || MODE=classic
+    # The same port again on a repeated run: it is already in Cloudflare.
+    if [[ -z "${TUNNEL_PORT}" ]]; then
+      TUNNEL_PORT=8090
+      ! port_in_use "${TUNNEL_PORT}" || TUNNEL_PORT="$(pick_port)"
+    fi
+    TUNNEL_DOMAIN="${domain}"
+    # Kept on a repeated run: nginx's old workers answer for a moment longer.
+    [[ -n "${TUNNEL_CHECK}" ]] || TUNNEL_CHECK="$(random_chars 32 'a-f0-9')"
+    MODE_BEFORE="${MODE}"
+    save
+    if ! ( render ); then
+      TUNNEL_DOMAIN="" TUNNEL_PORT="" TUNNEL_CHECK="" MODE_BEFORE=""
+      save
+      ( render ) || true
+      fail "nginx refused the tunnel address; nothing was changed"
+    fi
+  fi
+  echo "MODE=${MODE} PORT=${TUNNEL_PORT} CHECK=${TUNNEL_CHECK}"
+}
+
+tunnel_only() {
+  load
+  [[ -n "${TUNNEL_DOMAIN}" ]] || fail "no tunnel is set up"
+  MODE=tunnel
+  save
+  if ! ( render ); then
+    MODE="${MODE_BEFORE:-classic}"
+    save
+    ( render ) || true
+    fail "nginx refused the change; the public address stays open"
+  fi
+  close_firewall
+}
+
+tunnel_off() {
+  load
+  [[ -n "${TUNNEL_DOMAIN}" ]] || fail "the panel is not behind a tunnel"
+  MODE="${MODE_BEFORE:-classic}"
+  TUNNEL_DOMAIN="" TUNNEL_PORT="" TUNNEL_CHECK="" MODE_BEFORE=""
+  save
+  render
+  [[ "${MODE}" != port ]] || open_firewall
 }
 
 psql_db() { # SQL on stdin; extra args are psql options (-v name=value)
@@ -340,6 +504,13 @@ info() {
   ip="$(public_ip)"
   domain="$(panel_domain)"
   email="$(owner_email)"
+  if [[ "${MODE}" == tunnel ]]; then
+    echo "Panel    : https://${TUNNEL_DOMAIN}/"
+    echo "Email    : ${email:-(belum ada akun owner)}"
+    echo "Catatan  : hanya lewat Cloudflare Tunnel dan Access; tidak ada port panel yang terbuka."
+    echo "           Kalau tidak bisa dibuka: arvedeploy panel tunnel off"
+    return
+  fi
   if [[ -n "${HTTPS_DOMAIN}" ]] && have_cert "${HTTPS_DOMAIN}"; then
     echo "Panel    : $(https_origin)/$([[ "${MODE}" != port ]] || echo "${ENTRY}")"
   elif [[ "${MODE}" == port ]]; then
@@ -370,6 +541,7 @@ acme_email() {
 
 set_https() { # DOMAIN|off [EMAIL]
   load
+  not_behind_tunnel
   [[ -n "${MODE}" ]] || MODE=classic
   if [[ "$1" == off ]]; then
     HTTPS_DOMAIN=""
@@ -380,7 +552,7 @@ set_https() { # DOMAIN|off [EMAIL]
   fi
   local domain email previous="${HTTPS_DOMAIN}"
   domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
-  [[ "${#domain}" -le 253 && "${domain}" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || fail "not a valid domain: $1"
+  valid_domain "${domain}" || fail "not a valid domain: $1"
   if ! have_cert "${domain}"; then
     email="${2:-$(acme_email)}"
     [[ "${email}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$ ]] \
@@ -484,6 +656,7 @@ case "${cmd}" in
     ;;
   enable)
     load
+    not_behind_tunnel
     if [[ "${2:-}" == random ]]; then
       PORT="$(pick_port)"
     elif [[ -n "${2:-}" ]]; then
@@ -502,6 +675,7 @@ case "${cmd}" in
     ;;
   reset-entry)
     load
+    not_behind_tunnel
     [[ "${MODE}" == port ]] || fail "the panel is in classic mode; run 'enable' first"
     ENTRY="$(random_chars 8 'a-z0-9')"
     SECRET="$(random_chars 48 'a-f0-9')"
@@ -511,6 +685,7 @@ case "${cmd}" in
     ;;
   disable)
     load
+    not_behind_tunnel
     MODE=classic
     save
     render
@@ -520,6 +695,12 @@ case "${cmd}" in
     [[ "$#" -ge 2 && "$#" -le 3 ]] || fail "usage: https DOMAIN|off [EMAIL]"
     set_https "$2" "${3:-}"
     ;;
+  tunnel-open)
+    [[ "$#" -eq 2 ]] || fail "usage: tunnel-open DOMAIN"
+    tunnel_open "$2"
+    ;;
+  tunnel-only) tunnel_only ;;
+  tunnel-off) tunnel_off ;;
   2fa-off)
     [[ "$#" -le 2 ]] || fail "usage: 2fa-off [EMAIL]"
     totp_off "${2:-}"
@@ -538,7 +719,7 @@ case "${cmd}" in
     [[ "${MODE}" != port ]] || open_firewall
     ;;
   *)
-    sed -n '3,28p' "$0" >&2
+    sed -n '3,31p' "$0" >&2
     exit 1
     ;;
 esac

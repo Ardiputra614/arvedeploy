@@ -10,6 +10,9 @@ SHARE_DIR="${ARVEDEPLOY_CLI_SHARE_DIR:-/usr/local/share/arvedeploy}"
 API_URL="${ARVEDEPLOY_CLI_API_URL:-http://127.0.0.1:8080}"
 REPO_URL="${ARVEDEPLOY_REPO_URL:-https://github.com/Ardiputra614/ARVEDEPLOY.git}"
 NO_RESTART="${ARVEDEPLOY_CLI_NO_RESTART:-}"
+API_BIN="${ARVEDEPLOY_CLI_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
+GITHUB_META_URL="${ARVEDEPLOY_CLI_GITHUB_META_URL:-https://api.github.com/meta}"
+TUNNEL_WAIT="${ARVEDEPLOY_CLI_TUNNEL_WAIT:-600}"
 
 if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
 
@@ -106,6 +109,7 @@ ${B}Panel${N}
   arvedeploy panel port PORT|random         panel on its own port with a secret entry path
   arvedeploy panel classic                  panel on port 80 (no entry path)
   arvedeploy panel reset-entry              new entry path; old links stop working
+  arvedeploy panel tunnel DOMAIN|off        panel only through a Cloudflare Tunnel and Access
 
 ${B}GitHub${N}
   arvedeploy connect github                 guided setup of the GitHub App (login + repos + auto deploy)
@@ -125,6 +129,7 @@ ${B}Server${N}
   arvedeploy backup drive now|status|off    upload now, show the last result, stop
   arvedeploy restore FILE                   restore a backup
   arvedeploy update [BRANCH]                install the latest ARVEDEPLOY from GitHub
+  arvedeploy update-key                     read-only key, so the ARVEDEPLOY repository can be private
   arvedeploy uninstall [--purge-data]       remove ARVEDEPLOY; data is kept unless --purge-data
   arvedeploy version
   arvedeploy help
@@ -174,6 +179,218 @@ cmd_logs() {
   esac
 }
 
+# --- panel behind a Cloudflare Tunnel and Access ---------------------------
+
+GITHUB_KEYS="ARVEDEPLOY_GITHUB_APP_ID ARVEDEPLOY_GITHUB_APP_PRIVATE_KEY_FILE ARVEDEPLOY_GITHUB_APP_WEBHOOK_SECRET ARVEDEPLOY_WEBHOOK_SECRET ARVEDEPLOY_GITHUB_API_URL"
+
+github_hook() { # [URL]: print or change where the GitHub App sends its events
+  local key args=()
+  for key in ${GITHUB_KEYS}; do args+=("${key}=$(env_get "${key}")"); done
+  # Through the environment, not as arguments: other users can list those.
+  ( export "${args[@]}"; "${API_BIN}" github-hook "$@" )
+}
+
+outside() { # curl arguments: what the internet gets at the new address
+  curl -sS -m 15 "$@" 2>/dev/null || true
+}
+
+access_status() { # last_ok | last_error, from the API
+  curl -fsS -m 5 "${API_URL}/internal/access/status" 2>/dev/null \
+    | sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p" || true
+}
+
+logged_in() { [[ "$(access_status last_ok)" =~ ^[1-9][0-9]*$ ]]; }
+
+# Can be run again at any time: it checks how far the setup is, says what is
+# still missing, and closes the public port only after a real login through
+# Cloudflare Access has reached the panel.
+tunnel_on() { # DOMAIN
+  local domain opened mode port check url hook got redirect team="" aud="" missing="" n waited=0
+  domain="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  opened="$("${PANEL}" tunnel-open "${domain}")" || return 1
+  mode="$(sed -n 's/^MODE=\([a-z]*\) .*/\1/p' <<<"${opened}")"
+  port="$(sed -n 's/.* PORT=\([0-9]*\) .*/\1/p' <<<"${opened}")"
+  check="$(sed -n 's/.* CHECK=\([a-f0-9]*\)$/\1/p' <<<"${opened}")"
+  [[ -n "${mode}" && -n "${port}" && "${#check}" -eq 32 ]] || fail "unexpected answer from ${PANEL}"
+  url="https://${domain}"
+
+  echo "Memeriksa ${url} ..."
+  # nginx reloads in the background, so a fresh tunnel address may need a moment.
+  for n in 1 2 3; do
+    got="$(outside "${url}/api/v1/webhooks/arvedeploy-check?t=${RANDOM}")"
+    [[ "${got}" != "${check}" ]] || break
+    sleep 1
+  done
+  # Without a login Access answers with a redirect to the team's login page,
+  # which names the application.
+  redirect="$(outside -o /dev/null -w '%{redirect_url}' "${url}/?t=${RANDOM}")"
+  if [[ "${redirect}" =~ ^https://([a-z0-9-]+\.cloudflareaccess\.com)/cdn-cgi/access/login/[^?]*\?(.*\&)?kid=([0-9a-f]{64})(\&|$) ]]; then
+    team="${BASH_REMATCH[1]}" aud="${BASH_REMATCH[3]}"
+  fi
+
+  if [[ -z "${team}" ]]; then
+    missing+="
+${B}Access${N} (Zero Trust > Access > Applications > Self-hosted)
+  Domain : ${domain}   (path kosong)
+  Policy : Allow, hanya email kamu
+"
+  fi
+  if [[ "${got}" != "${check}" ]]; then
+    # Access holding GitHub's path back says nothing about the tunnel yet.
+    [[ "$(outside -o /dev/null -w '%{redirect_url}' "${url}/api/v1/webhooks/arvedeploy-check")" == https://*.cloudflareaccess.com/* ]] || missing+="
+${B}Tunnel${N} (Zero Trust > Networks > Tunnels > Public hostname)
+  Domain : ${domain}
+  Service: HTTP   127.0.0.1:${port}
+"
+    missing+="
+${B}Access untuk GitHub${N} (aplikasi Self-hosted kedua)
+  Domain : ${domain}   path  api/v1/webhooks/*
+  Domain : ${domain}   path  api/v1/ci/*
+  Policy : Bypass, Everyone
+"
+  fi
+  if [[ -n "${missing}" ]]; then
+    echo
+    echo "Isi ini di Cloudflare:${missing}"
+    echo "Lalu jalankan lagi: ${B}arvedeploy panel tunnel ${domain}${N}"
+    [[ "${mode}" == tunnel ]] || echo "Panel lama masih terbuka seperti biasa; belum ada yang ditutup."
+    return 1
+  fi
+  ok "Tunnel sampai ke server ini, dan Access menjaganya"
+
+  if [[ "$(env_get ARVEDEPLOY_ACCESS_TEAM)" != "${team}" || "$(env_get ARVEDEPLOY_ACCESS_AUD)" != "${aud}" ]]; then
+    env_set ARVEDEPLOY_ACCESS_TEAM "${team}"
+    env_set ARVEDEPLOY_ACCESS_AUD "${aud}"
+    restart_services
+  fi
+  if [[ "${mode}" == tunnel ]]; then
+    ok "Panel sudah di ${url}; port lamanya tertutup"
+    return
+  fi
+
+  if ! logged_in; then
+    echo
+    echo "Sekarang buka ${B}${url}${N} di browser dan login sampai panelnya tampil. Menunggu ..."
+    while ! logged_in; do
+      if (( waited >= TUNNEL_WAIT )); then
+        got="$(access_status last_error)"
+        [[ -z "${got}" ]] || echo "Percobaan terakhir ditolak: ${got}" >&2
+        echo "Belum ada login yang masuk. Port lama tetap terbuka. Buka ${url} dulu, lalu jalankan lagi perintah ini."
+        return 1
+      fi
+      sleep 2
+      waited=$((waited + 2))
+    done
+  fi
+  ok "Login lewat Cloudflare Access berhasil"
+
+  # Pushes must keep arriving before the old address goes away.
+  if [[ -n "$(env_get ARVEDEPLOY_GITHUB_APP_ID)" ]]; then
+    hook="$(github_hook)" || fail "could not read the GitHub App's webhook address; the old port stays open"
+    if [[ "${hook}" != "${url}/api/v1/webhooks/github" ]]; then
+      env_set ARVEDEPLOY_BEFORE_TUNNEL_HOOK "${hook}"
+      github_hook "${url}/api/v1/webhooks/github" || fail "could not change the GitHub App's webhook address; the old port stays open"
+    fi
+    ok "Webhook GitHub App pindah ke alamat baru"
+  fi
+  if [[ "$(env_get ARVEDEPLOY_PUBLIC_URL)" != "${url}" ]]; then
+    env_set ARVEDEPLOY_BEFORE_TUNNEL_URL "$(env_get ARVEDEPLOY_PUBLIC_URL)"
+    env_set ARVEDEPLOY_PUBLIC_URL "${url}"
+  fi
+  "${PANEL}" tunnel-only || return 1
+  restart_services
+  ok "Port panel lama tertutup, dan tetap tertutup saat arvedeploy update"
+
+  echo
+  echo "Panel    : ${url}"
+  if [[ -z "$(env_get ARVEDEPLOY_GITHUB_APP_ID)" ]]; then
+    echo "GitHub   : kalau memakai webhook manual, ganti alamatnya ke ${url}/api/v1/webhooks/github"
+  elif [[ -n "$(env_get ARVEDEPLOY_GITHUB_CLIENT_SECRET)" ]]; then
+    echo "GitHub   : supaya Masuk dengan GitHub tetap jalan, ganti Callback URL di pengaturan GitHub App ke"
+    echo "           ${url}/api/v1/auth/github/callback"
+  fi
+  n="$(github_mode_projects)"
+  if [[ "${n}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Build    : ${n} project memakai build di GitHub. Buka kartu Tempat build, lalu Pasang di GitHub lagi."
+    [[ "$(outside "${url}/api/v1/ci/arvedeploy-check?t=${RANDOM}")" == "${check}" ]] \
+      || warn "Access masih menahan path api/v1/ci/*, jadi build itu belum bisa masuk"
+  fi
+  echo "Mundur   : arvedeploy panel tunnel off"
+}
+
+github_mode_projects() {
+  runuser -u postgres -- psql -X -q -A -t -d arvedeploy \
+    -c "SELECT count(*) FROM projects WHERE build_mode = 'github'" 2>/dev/null || true
+}
+
+tunnel_off() {
+  local before hook
+  "${PANEL}" tunnel-off || return 1
+  # These two are written only once the panel was about to move.
+  if grep -q '^ARVEDEPLOY_BEFORE_TUNNEL_URL=' "${ENV_FILE}"; then
+    before="$(env_get ARVEDEPLOY_BEFORE_TUNNEL_URL)"
+    if [[ -n "${before}" ]]; then env_set ARVEDEPLOY_PUBLIC_URL "${before}"; else env_unset ARVEDEPLOY_PUBLIC_URL; fi
+  fi
+  hook="$(env_get ARVEDEPLOY_BEFORE_TUNNEL_HOOK)"
+  if [[ -n "${hook}" ]]; then
+    github_hook "${hook}" || warn "Webhook GitHub App belum kembali; ganti sendiri ke ${hook}"
+  fi
+  env_unset ARVEDEPLOY_ACCESS_TEAM ARVEDEPLOY_ACCESS_AUD ARVEDEPLOY_BEFORE_TUNNEL_URL ARVEDEPLOY_BEFORE_TUNNEL_HOOK
+  restart_services || true
+  ok "Panel kembali ke alamat lamanya"
+  "${PANEL}" info
+}
+
+# --- read-only key for updates from a private repository ------------------
+
+UPDATE_KEY="${ETC_DIR}/update_key"
+GITHUB_HOSTS="${ETC_DIR}/github_known_hosts"
+
+# GitHub publishes its SSH host keys over HTTPS, so the first connection does
+# not have to be taken on trust. A copy from an earlier run is good enough.
+github_host_keys() {
+  local keys
+  keys="$(curl -fsS -m 15 "${GITHUB_META_URL}" 2>/dev/null \
+    | grep -oE '"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+"' | tr -d '"' | sed 's/^/github.com /' || true)"
+  if [[ -n "${keys}" ]]; then
+    printf '%s\n' "${keys}" > "${GITHUB_HOSTS}.tmp"
+    mv "${GITHUB_HOSTS}.tmp" "${GITHUB_HOSTS}"
+  fi
+  [[ -s "${GITHUB_HOSTS}" ]]
+}
+
+update_git() { # git arguments; signs in with the update key and nothing else
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -F /dev/null -i '${UPDATE_KEY}' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${GITHUB_HOSTS}' -o ConnectTimeout=15" \
+    git "$@"
+}
+
+update_ssh_url() { # git@github.com:OWNER/REPO.git, empty when not on GitHub
+  sed -n 's#^https://github\.com/\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)$#git@github.com:\1#p' <<<"${REPO_URL}"
+}
+
+cmd_update_key() {
+  local ssh_url repo
+  ssh_url="$(update_ssh_url)"
+  [[ -n "${ssh_url}" ]] || fail "${REPO_URL} is not a GitHub repository"
+  repo="${ssh_url#git@github.com:}"; repo="${repo%.git}"
+  [[ -s "${UPDATE_KEY}" ]] || ssh-keygen -q -t ed25519 -N '' -C "arvedeploy-update" -f "${UPDATE_KEY}"
+  chmod 0600 "${UPDATE_KEY}"
+  github_host_keys || fail "could not read GitHub's SSH host keys; try again"
+  if update_git ls-remote -q "${ssh_url}" HEAD >/dev/null 2>&1; then
+    ok "Kunci sudah terpasang. Repo ${repo} boleh dijadikan privat; arvedeploy update tetap jalan."
+    return
+  fi
+  echo "Buka https://github.com/${repo}/settings/keys/new"
+  echo "  Title : server"
+  echo "  Key   : baris di bawah ini"
+  echo "  Allow write access: jangan dicentang"
+  echo
+  cat "${UPDATE_KEY}.pub"
+  echo
+  echo "Setelah Add key, jalankan lagi: ${B}arvedeploy update-key${N}"
+  return 1
+}
+
 cmd_panel() {
   case "${1:-}" in
     port)
@@ -186,8 +403,15 @@ cmd_panel() {
       "${PANEL}" https "$2" ${3:+"$3"}
       ;;
     reset-entry) "${PANEL}" reset-entry ;;
+    tunnel)
+      case "${2:-}" in
+        "") fail "usage: arvedeploy panel tunnel DOMAIN|off" ;;
+        off) tunnel_off ;;
+        *) tunnel_on "$2" ;;
+      esac
+      ;;
     ""|info) "${PANEL}" info ;;
-    *) fail "usage: arvedeploy panel port PORT|random | https DOMAIN|off | classic | reset-entry" ;;
+    *) fail "usage: arvedeploy panel port PORT|random | https DOMAIN|off | tunnel DOMAIN|off | classic | reset-entry" ;;
   esac
 }
 
@@ -316,7 +540,7 @@ for t in json.load(sys.stdin):
 
 # --- daily backup to Google Drive ------------------------------------------
 
-DRIVE_BIN="${ARVEDEPLOY_CLI_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
+DRIVE_BIN="${API_BIN}"
 DRIVE_CONFIG="${ETC_DIR}/drive.json"
 DRIVE_ENV="${ETC_DIR}/backup.env"
 BACKUP_DIR="${ARVEDEPLOY_BACKUP_DIR:-/var/backups/arvedeploy}"
@@ -452,7 +676,17 @@ cmd_update() {
   # shellcheck disable=SC2064
   trap "rm -rf -- '${dir}'" EXIT
   echo "Downloading ARVEDEPLOY (${ref}) ..."
-  git clone -q --depth 1 --branch "${ref}" "${REPO_URL}" "${dir}" || fail "could not download ${REPO_URL} (${ref})"
+  local ssh_url
+  ssh_url="$(update_ssh_url)"
+  # With an update key the repository may be private. Without one, or when the
+  # key was removed on GitHub, a public repository still works over HTTPS.
+  if [[ -s "${UPDATE_KEY}" && -n "${ssh_url}" ]] && github_host_keys \
+    && update_git clone -q --depth 1 --branch "${ref}" "${ssh_url}" "${dir}" 2>/dev/null; then
+    :
+  else
+    GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --branch "${ref}" "${REPO_URL}" "${dir}" \
+      || fail "could not download ${REPO_URL} (${ref}). Is the repository private? Run: arvedeploy update-key"
+  fi
   bash "${dir}/scripts/install.sh" --yes
 }
 
@@ -643,6 +877,7 @@ main() {
     backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
     update) cmd_update "$@" ;;
+    update-key) cmd_update_key ;;
     uninstall) cmd_uninstall "$@" ;;
     connect)
       [[ "${1:-}" == github ]] || fail "usage: arvedeploy connect github"

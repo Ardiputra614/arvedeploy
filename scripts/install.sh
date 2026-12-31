@@ -318,7 +318,7 @@ fi
 # 4. Install dependencies (Nginx, PostgreSQL, Certbot if auto SSL)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx postgresql postgresql-contrib openssl sudo ca-certificates make curl git xz-utils nftables acl
+apt-get install -y -qq nginx postgresql postgresql-contrib openssl openssh-client sudo ca-certificates make curl git xz-utils nftables acl
 if [[ "${SSL_MODE}" == "auto" ]]; then
   apt-get install -y -qq certbot python3-certbot-nginx
 fi

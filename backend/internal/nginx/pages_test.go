@@ -77,6 +77,45 @@ func TestStaticSiteHasNoDownPage(t *testing.T) {
 	}
 }
 
+// ArveGuard's include belongs in the app's own location only: never where
+// payment callbacks pass during maintenance, on the redirect to HTTPS, or in
+// static sites.
+func TestArveGuardIncludeOnlyInTheAppLocation(t *testing.T) {
+	const line = "include /etc/nginx/arveguard.d/app.example.com/*.conf;"
+	app := SiteConfig{Hostname: "app.example.com", UpstreamURL: "http://127.0.0.1:30123"}
+	withTLS := app
+	withTLS.EnableTLS, withTLS.SSLCertPath, withTLS.SSLKeyPath = true, "/c/fullchain.pem", "/c/privkey.pem"
+	for name, cfg := range map[string]SiteConfig{"http": app, "https": withTLS} {
+		out, err := RenderSiteConfig(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(out, line) != 1 {
+			t.Errorf("%s: want the include exactly once:\n%s", name, out)
+		}
+		before, after, _ := strings.Cut(out, line)
+		open := before[strings.LastIndex(before, "location "):]
+		if !strings.HasPrefix(open, "location / {") || !strings.HasPrefix(strings.TrimSpace(after), "proxy_pass http://127.0.0.1:30123;") {
+			t.Errorf("%s: the include is not in the app's location:\n%s", name, out)
+		}
+	}
+	maintenance := app
+	maintenance.Maintenance = true
+	for name, cfg := range map[string]SiteConfig{
+		"maintenance": maintenance,
+		"static":      {Hostname: "app.example.com", IsStatic: true, StaticRoot: "/srv/x"},
+	} {
+		if out, err := RenderSiteConfig(cfg); err != nil || strings.Contains(out, "arveguard") {
+			t.Errorf("%s: must not hold the include (%v)", name, err)
+		}
+	}
+	for _, bad := range []string{"../x.com", "a.com/..", "*.com", "a b.com", "a.com;", ""} {
+		if ValidateHostname(bad) == nil {
+			t.Errorf("hostname %q must be refused", bad)
+		}
+	}
+}
+
 // TestRenderedConfigPassesNginx runs the real "nginx -t" on every kind of
 // site when nginx is installed (the E2E test and the server always have it).
 func TestRenderedConfigPassesNginx(t *testing.T) {

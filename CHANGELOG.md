@@ -5,6 +5,19 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan versi mengi
 
 ## [Unreleased]
 
+### Added (2026-12): panel di balik Cloudflare Tunnel dan Access
+- `arvedeploy panel tunnel DOMAIN` memindahkan panel ke belakang Cloudflare
+  Access. Perintahnya menunjukkan isian Cloudflare, memeriksa hasilnya, dan
+  menutup port lama setelah login pertama berhasil. Update tidak membukanya
+  lagi. Mundur: `arvedeploy panel tunnel off`.
+- Panel ikut memeriksa token Access, jadi tetap tertutup bila Access salah
+  setel. Webhook dan build dari GitHub tetap masuk.
+- `arvedeploy update-key` menyiapkan kunci baca-saja supaya repository
+  ARVEDEPLOY bisa privat.
+- Aplikasi bisa memuat pintu login ArveGuard dari
+  `/etc/nginx/arveguard.d/DOMAIN/`. Situs yang sudah ada memuatnya setelah
+  deploy berikutnya. Perlu `sudo arvedeploy update`.
+
 ### Fixed (2026-12): jeda saat pindah project di panel
 - Project yang diklik langsung tampil. Panel hanya memuat ulang data project
   itu, tidak lagi menunggu data semua project. Refresh berkala juga lebih ringan.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/arvedeploy/arvedeploy/internal/access"
 	"github.com/arvedeploy/arvedeploy/internal/toolchain"
 	"io"
 	"log/slog"
@@ -73,8 +74,10 @@ type Server struct {
 	// Versions chooses the toolchains they build with; ciMu serialises opening
 	// a deployment that waits for such a build.
 	GitHubActions *github.ActionsVerifier
-	Versions      *runtimever.Resolver
-	ciMu          sync.Mutex
+	// Access checks logins when the panel is behind Cloudflare Access.
+	Access   *access.Verifier
+	Versions *runtimever.Resolver
+	ciMu     sync.Mutex
 	// ApplyGitHubApp stores a GitHub App created from the dashboard and
 	// restarts the services; nil uses the root helper arvedeploy-github.
 	ApplyGitHubApp func(ctx context.Context, input []byte) error
@@ -237,6 +240,7 @@ func NewServer(cfg *config.Config, st store.Store, metrics admission.MetricsProv
 		},
 		GitHub:        github.New(cfg.GitHubAPIURL),
 		GitHubActions: &github.ActionsVerifier{},
+		Access:        &access.Verifier{Team: cfg.AccessTeam, AUD: cfg.AccessAUD},
 		Versions:      &runtimever.Resolver{},
 	}, nil
 }
@@ -245,6 +249,10 @@ func (s *Server) Router() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	// For nginx and the arvedeploy command on this server; nginx passes only
+	// /api/ on to here, so neither is reachable from outside.
+	mux.HandleFunc("GET /internal/access/check", s.handleAccessCheck)
+	mux.HandleFunc("GET /internal/access/status", s.handleAccessStatus)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleLogout))
 	mux.HandleFunc("GET /api/v1/me", s.requireAuth(s.handleMe))
