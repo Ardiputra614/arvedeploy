@@ -3,6 +3,7 @@ package pgtool
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,4 +155,19 @@ func testTarget(t *testing.T, key string) dbinfo.Target {
 		t.Skip(key + " not set")
 	}
 	return found[0]
+}
+
+func TestCopyRows(t *testing.T) {
+	dump := "SET x;\n" +
+		"COPY public.users (id, name) FROM stdin;\n1\ta\n2\tCOPY x FROM stdin;\n3\t\\\\.\n\\.\n\n" +
+		"COPY public.\"Odd \"\"name\"\"\" (id) FROM stdin;\n\\.\n" +
+		"COPY \"My.S\".t FROM stdin;\n" + strings.Repeat("x", 1<<20) + "\n\\.\n"
+	got, err := copyRows(strings.NewReader(dump))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{`"public"."users"`: 3, `"public"."Odd ""name"""`: 0, `"My.S"."t"`: 1}
+	if !maps.Equal(got, want) {
+		t.Fatalf("rows = %v", got)
+	}
 }

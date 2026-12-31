@@ -2,8 +2,9 @@
 Description=Daily ARVEDEPLOY backup to Google Drive
 
 [Timer]
-OnCalendar=*-*-* 02:30:00 Asia/Jakarta
-RandomizedDelaySec=15min
+# Not 02:30: the ArveGuard patrol runs then.
+OnCalendar=*-*-* 03:20:00 Asia/Jakarta
+RandomizedDelaySec=10min
 # Runs after boot when the server was off at the scheduled time.
 Persistent=true
 

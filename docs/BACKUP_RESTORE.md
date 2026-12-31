@@ -30,12 +30,19 @@ Backup berisi:
 - `postgres_apps/` — database PostgreSQL project (`arv_*`, satu `pg_dump -Fc`
   per database) dan `roles.sql` berisi user-nya beserta hash password, sehingga
   `DATABASE_URL` tetap berlaku setelah restore.
+- `databases/` — database PostgreSQL lain yang alamatnya ada di Environment
+  runtime project (Supabase, Aiven, dan sejenisnya), satu `pg_dump -Fc` per
+  database, dengan `manifest.json` berisi jumlah baris tiap tabel saat diambil.
+  Di Supabase hanya schema `public`. `restore` **tidak** menimpa database ini
+  secara otomatis; lihat bagian 4.
 
 Backup **tidak** berisi:
 
 - Artifact/release aplikasi di `/var/lib/arvedeploy/releases`.
 - Source build workspace di `/var/lib/arvedeploy/builds`.
-- Database aplikasi di server lain (yang diisi sendiri lewat `DB_*`).
+- Database MariaDB di server lain, dan database lokal yang tidak disebut
+  project mana pun (`arvedeploy backup status` menyebut namanya).
+- Gambar di R2/Cloudinary, ARVE Agent, ArveGuard, pengaturan Nginx/Cloudflared.
 - Sertifikat di `/etc/letsencrypt` (dikelola Certbot; backup terpisah).
 - Log dan cache.
 
@@ -132,6 +139,26 @@ environment file serta master key berasal dari backup yang sama dengan database.
 
 ## 4. Recovery skenario umum
 
+### Database luar (Supabase, Aiven) rusak atau hilang
+
+Pulihkan ke database **baru yang kosong**, periksa, baru pindahkan aplikasinya.
+
+```bash
+sudo -i
+mkdir -m 700 /root/pulih && cd /root/pulih
+# bertanya kata sandi cadangan
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+  -in /var/backups/arvedeploy/arvedeploy-backup-<timestamp>.tar.gz.enc | tar -xzf -
+ls databases
+# -W bertanya kata sandi database, jadi tidak tercatat di daftar proses
+/usr/lib/postgresql/18/bin/pg_restore --no-owner --no-acl \
+  -h HOST -p 5432 -U USER -d DATABASE_KOSONG -W databases/<nama>.dump
+```
+
+Ganti `18` dengan versi client yang terpasang. Di Supabase, pesan
+`schema "public" already exists` boleh diabaikan. Setelah selesai, hapus folder
+`/root/pulih` karena isinya tidak terenkripsi.
+
 ### Database rusak, konfigurasi masih baik
 
 1. Backup konfigurasi saat ini bila masih bisa dibaca.
@@ -161,12 +188,20 @@ atau mulai dari metadata baru dan deploy ulang aplikasi.
 ## 5. Retensi dan otomatisasi
 
 - Retensi default 7 hari. Sesuaikan dengan kebijakan dan kapasitas disk.
-- **Otomatis ke Google Drive:** `sudo arvedeploy backup drive connect`
-  menyimpan passphrase di `/etc/arvedeploy/backup.env` dan token di
-  `/etc/arvedeploy/drive.json` (keduanya root 0600), lalu menyalakan
-  `arvedeploy-backup.timer` (tiap hari sekitar 02.30 WIB). Log:
-  `arvedeploy logs backup`. Di Drive disimpan 30 hari, minimal 7 file.
-  Simpan passphrase juga di luar server.
+- **Otomatis ke Google Drive:** `sudo arvedeploy backup setup` menyimpan kata
+  sandi di `/etc/arvedeploy/backup.env` dan token di `/etc/arvedeploy/drive.json`
+  (keduanya root 0600), menyalakan `arvedeploy-backup.timer` (tiap hari sekitar
+  03.20 WIB, prioritas CPU dan disk paling rendah), lalu langsung mencadangkan.
+  Di Drive disimpan 30 hari, minimal 7 file. Log: `arvedeploy logs backup`.
+  Simpan kata sandi juga di luar server.
+- Sebelum mencadangkan, sisa disk diperiksa: perlu minimal 1 GB atau tiga kali
+  arsip terakhir. Bila kurang, cadangan dibatalkan dan dilaporkan gagal.
+- **Uji pulih mingguan** (`arvedeploy backup verify`): arsip terbaru dibuka,
+  setiap dump PostgreSQL dipulihkan oleh user sementara tanpa hak istimewa ke
+  database sementara, jumlah tabel dan baris dibandingkan, lalu keduanya
+  dihapus. MariaDB dan file upload tidak ikut diuji.
+- `arvedeploy backup status` menampilkan AMAN atau PERHATIAN. Peringatan yang
+  sama muncul di panel untuk pemilik.
 - Tanpa Google Drive, jadwalkan sendiri, misalnya dengan cron. Simpan passphrase di file
   root-only, bukan di crontab:
 

@@ -1604,6 +1604,10 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 			visible = append(visible, n)
 		}
 	}
+	if rbac.Authorize(memberships, rbac.PermServerManage, "") == nil {
+		// First, so the dashboard's short list always shows them.
+		visible = append(s.backupNotifications(time.Now().UTC()), visible...)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"notifications": visible})
 }
 

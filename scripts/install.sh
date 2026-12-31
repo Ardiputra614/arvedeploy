@@ -790,7 +790,7 @@ cp "${REPO_ROOT}/deploy/systemd/arvedeploy-api.service" /etc/systemd/system/arve
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-worker.service" /etc/systemd/system/arvedeploy-worker.service
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-firewall.service" /etc/systemd/system/arvedeploy-firewall.service
 # Daily backup to Google Drive; the timer stays off until
-# "arvedeploy backup drive connect".
+# "arvedeploy backup setup".
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.service" /etc/systemd/system/arvedeploy-backup.service
 cp "${REPO_ROOT}/deploy/systemd/arvedeploy-backup.timer" /etc/systemd/system/arvedeploy-backup.timer
 install -m 0644 -o root -g root "${REPO_ROOT}/deploy/firewall/arvedeploy.nft" /etc/arvedeploy/firewall.nft
@@ -840,6 +840,12 @@ esac
 
 systemctl daemon-reload
 systemctl enable arvedeploy-api arvedeploy-worker
+# A backup set up earlier picks up the new schedule, and the panel watches it.
+if [[ -s /etc/arvedeploy/drive.json ]]; then
+  /opt/arvedeploy/arvedeploy-api backup record /var/lib/arvedeploy/backup-status.json enable || \
+    log "Warning: could not write the backup status"
+  systemctl try-restart arvedeploy-backup.timer || true
+fi
 # Local ports apps may use (see the firewall file). The first update to this
 # version keeps the ones the deployed apps already rely on.
 if [[ ! -d /etc/arvedeploy/firewall.d ]]; then

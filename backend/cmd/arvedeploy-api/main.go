@@ -41,6 +41,15 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "backup" {
+		if err := backupCommand(os.Args[2:], os.Stdout); err != nil {
+			if err != errNotDue {
+				fmt.Fprintln(os.Stderr, "backup:", err)
+			}
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "drive" {
 		if err := driveCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "drive:", err)

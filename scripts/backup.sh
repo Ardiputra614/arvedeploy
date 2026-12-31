@@ -2,14 +2,18 @@
 set -euo pipefail
 
 # Encrypted backup of PostgreSQL metadata, /etc/arvedeploy, the active
-# release list, application state (uploads, storage, SQLite, generated keys)
-# and the per-project MariaDB and PostgreSQL databases, with 7-day retention.
+# release list, application state (uploads, storage, SQLite, generated keys),
+# the per-project MariaDB and PostgreSQL databases, and the other databases the
+# projects' variables name (hosted services such as Supabase or Aiven), with
+# 7-day retention.
 BACKUP_DIR="${ARVEDEPLOY_BACKUP_DIR:-/var/backups/arvedeploy}"
 DB_NAME="${ARVEDEPLOY_DB_NAME:-arvedeploy}"
 ETC_DIR="${ARVEDEPLOY_ETC_DIR:-/etc/arvedeploy}"
 RELEASES_ROOT="${ARVEDEPLOY_RELEASES_ROOT:-/var/lib/arvedeploy/releases}"
 APPS_STATE_DIR="${ARVEDEPLOY_APPS_STATE_DIR:-/var/lib/arvedeploy/apps}"
 RETENTION_DAYS="${ARVEDEPLOY_BACKUP_RETENTION_DAYS:-7}"
+API_BIN="${ARVEDEPLOY_API_BIN:-/opt/arvedeploy/arvedeploy-api}"
+MIN_FREE_MB="${ARVEDEPLOY_BACKUP_MIN_FREE_MB:-1024}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 if [[ -z "${ARVEDEPLOY_BACKUP_PASSPHRASE:-}" ]]; then
@@ -24,6 +28,22 @@ fi
 umask 077
 mkdir -p "${BACKUP_DIR}"
 chmod 0700 "${BACKUP_DIR}"
+
+# A full disk stops the apps and PostgreSQL: refuse to start without room for
+# the work files and the archive, three times the last one and at least 1 GB.
+need="${MIN_FREE_MB}"
+last="$(ls -1t "${BACKUP_DIR}"/arvedeploy-backup-*.tar.gz.enc 2>/dev/null | head -n1 || true)"
+if [[ -n "${last}" ]]; then
+  size=$(( $(stat -c %s "${last}") * 3 / 1048576 ))
+  (( size <= need )) || need="${size}"
+fi
+for place in "${BACKUP_DIR}" "${TMPDIR:-/tmp}"; do
+  free="$(df -Pm "${place}" | awk 'NR==2 {print $4}')"
+  if (( free < need )); then
+    echo "Error: only ${free} MB free on ${place}, ${need} MB needed; nothing was changed." >&2
+    exit 1
+  fi
+done
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -78,6 +98,19 @@ SQL
     su - postgres -c "pg_dump -Fc --create $(printf '%q' "${db}")" > "${WORK_DIR}/postgres_apps/${db}.dump"
     pg_restore --list "${WORK_DIR}/postgres_apps/${db}.dump" > /dev/null
   done
+fi
+
+# Databases the projects use that are not arv_* on this server: Supabase,
+# Aiven and the like. Their addresses and passwords are read from the
+# encrypted variables; one that cannot be dumped is recorded in the manifest
+# and the rest of the backup goes on.
+if [[ -x "${API_BIN}" && -f "${ETC_DIR}/arvedeploy.env" ]]; then
+  echo "Database dari project:"
+  "${API_BIN}" backup dumps "${ETC_DIR}/arvedeploy.env" "${WORK_DIR}/databases" \
+    || echo "Warning: the projects' databases were not backed up." >&2
+  if [[ -n "${ARVEDEPLOY_BACKUP_MANIFEST_OUT:-}" && -f "${WORK_DIR}/databases/manifest.json" ]]; then
+    cp "${WORK_DIR}/databases/manifest.json" "${ARVEDEPLOY_BACKUP_MANIFEST_OUT}"
+  fi
 fi
 
 printf 'created_at=%s\ndb_name=%s\n' "${TIMESTAMP}" "${DB_NAME}" > "${WORK_DIR}/BACKUP_INFO"

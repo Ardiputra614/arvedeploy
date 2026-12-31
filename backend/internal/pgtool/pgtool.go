@@ -132,13 +132,18 @@ func failure(name string, err error, out *tail, secrets ...string) error {
 // Dump writes a compressed (custom format) dump of src to path, readable only
 // by the panel. A failed dump leaves no file behind.
 func Dump(ctx context.Context, major int, src dbinfo.Target, path string) error {
+	return dump(ctx, major, src, path)
+}
+
+func dump(ctx context.Context, major int, src dbinfo.Target, path string, extra ...string) error {
 	partial := path + ".partial"
 	f, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(partial)
-	cmd, errOut := command(ctx, major, src, "pg_dump", "--format=custom", "--no-owner", "--no-acl", "--no-password")
+	cmd, errOut := command(ctx, major, src, "pg_dump",
+		append([]string{"--format=custom", "--no-owner", "--no-acl", "--no-password"}, extra...)...)
 	cmd.Stdout = f
 	runErr := cmd.Run()
 	if err := f.Close(); err != nil && runErr == nil {
@@ -362,4 +367,205 @@ func Empty(ctx context.Context, t dbinfo.Target) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// userTables lists the plain tables that hold data, leaving out the system's
+// and those that belong to an extension. An empty schema means all of them.
+const userTables = `SELECT n.nspname, c.relname FROM pg_class c
+	JOIN pg_namespace n ON n.oid = c.relnamespace
+	WHERE c.relkind = 'r' AND c.relpersistence = 'p'
+	  AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+	  AND ($1 = '' OR n.nspname = $1)
+	  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')`
+
+type querier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func countTables(ctx context.Context, q querier, schema string) (map[string]int64, error) {
+	rows, err := q.Query(ctx, userTables, schema)
+	if err != nil {
+		return nil, err
+	}
+	var tables []pgx.Identifier
+	for rows.Next() {
+		var ns, name string
+		if err := rows.Scan(&ns, &name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		tables = append(tables, pgx.Identifier{ns, name})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, table := range tables {
+		var n int64
+		if err := q.QueryRow(ctx, "SELECT count(*) FROM ONLY "+table.Sanitize()).Scan(&n); err != nil {
+			return nil, fmt.Errorf("count %s: %w", table.Sanitize(), err)
+		}
+		out[table.Sanitize()] = n
+	}
+	return out, nil
+}
+
+// TableCounts counts the rows of every plain table of the database.
+func TableCounts(ctx context.Context, t dbinfo.Target) (map[string]int64, error) {
+	conn, err := connect(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	return countTables(ctx, conn, "")
+}
+
+// DumpCounted is Dump of one schema (or all, when empty) that also counts the
+// rows per table in the very snapshot that is dumped. Counts is nil when the
+// server cannot share a snapshot or a table cannot be counted; the dump is
+// still made.
+func DumpCounted(ctx context.Context, major int, src dbinfo.Target, path, schema string) (counts map[string]int64, err error) {
+	var args []string
+	if schema != "" {
+		args = append(args, "--schema="+schema)
+	}
+	conn, cerr := connect(ctx, src)
+	if cerr == nil {
+		defer conn.Close(context.WithoutCancel(ctx))
+		tx, terr := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if terr == nil {
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+			var snapshot string
+			if tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot) == nil {
+				if counts, cerr = countTables(ctx, tx, schema); cerr == nil {
+					if derr := dump(ctx, major, src, path, append(args, "--snapshot="+snapshot)...); derr == nil {
+						return counts, nil
+					}
+				}
+			}
+			_ = tx.Rollback(ctx)
+		}
+	}
+	return nil, dump(ctx, major, src, path, args...)
+}
+
+// Contents returns the table of contents of a dump.
+func Contents(ctx context.Context, major int, path string) (string, error) {
+	cmd, errOut := command(ctx, major, dbinfo.Target{}, "pg_restore", "--list", path)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return "", failure("pg_restore", err, errOut)
+	}
+	return out.String(), nil
+}
+
+// Load restores a dump into dst as far as it goes: objects that need something
+// dst lacks (a hosted service's roles or extensions) are skipped. It returns
+// what was skipped, if anything; the caller checks what arrived.
+func Load(ctx context.Context, major int, dst dbinfo.Target, path string) string {
+	cmd, errOut := command(ctx, major, dst, "pg_restore", "--no-owner", "--no-acl", "--no-comments",
+		"--no-password", "--dbname="+dst.Name, path)
+	if err := cmd.Run(); err != nil {
+		return failure("pg_restore", err, errOut, dst.Password).Error()
+	}
+	return ""
+}
+
+// DataCounts counts the rows a dump holds, per table, by reading the data it
+// would restore.
+func DataCounts(ctx context.Context, major int, path string) (map[string]int64, error) {
+	cmd, errOut := command(ctx, major, dbinfo.Target{}, "pg_restore", "--data-only", "--file=-", path)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	counts, scanErr := copyRows(out)
+	_, _ = io.Copy(io.Discard, out)
+	if err := cmd.Wait(); err != nil {
+		return nil, failure("pg_restore", err, errOut)
+	}
+	return counts, scanErr
+}
+
+// copyRows counts the lines of each COPY block of a restore script. In COPY's
+// text format a row is exactly one line.
+func copyRows(src io.Reader) (map[string]int64, error) {
+	r := bufio.NewReaderSize(src, 64<<10)
+	out := map[string]int64{}
+	table, atStart := "", true
+	var head []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		whole := err == nil
+		if atStart {
+			head = append(head[:0], chunk...)
+		} else if table == "" {
+			head = append(head, chunk...)
+		}
+		switch {
+		case table != "":
+			if atStart && string(chunk) == "\\.\n" {
+				table = ""
+			} else if whole {
+				out[table]++
+			}
+		case whole && bytes.HasPrefix(head, []byte("COPY ")) && bytes.HasSuffix(head, []byte(" FROM stdin;\n")):
+			name, perr := copyTable(string(head[len("COPY "):]))
+			if perr != nil {
+				return nil, perr
+			}
+			table = name
+			out[table] = 0
+		}
+		atStart = whole
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+	}
+}
+
+// copyTable reads the schema-qualified name that starts a COPY statement and
+// quotes it the way countTables does.
+func copyTable(s string) (string, error) {
+	var parts pgx.Identifier
+	for {
+		var name strings.Builder
+		if strings.HasPrefix(s, `"`) {
+			i := 1
+			for ; i < len(s); i++ {
+				if s[i] == '"' {
+					if i+1 < len(s) && s[i+1] == '"' {
+						i++
+					} else {
+						break
+					}
+				}
+				name.WriteByte(s[i])
+			}
+			if i >= len(s) {
+				return "", fmt.Errorf("unreadable table name in dump")
+			}
+			s = s[i+1:]
+		} else {
+			i := strings.IndexAny(s, ". ")
+			if i < 0 {
+				return "", fmt.Errorf("unreadable table name in dump")
+			}
+			name.WriteString(s[:i])
+			s = s[i:]
+		}
+		parts = append(parts, name.String())
+		if !strings.HasPrefix(s, ".") {
+			return parts.Sanitize(), nil
+		}
+		s = s[1:]
+	}
 }

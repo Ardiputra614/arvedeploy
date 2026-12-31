@@ -192,6 +192,10 @@ Tab Terminal di halaman proyek membuka shell untuk satu proyek native.
 - Backup ke Google Drive berjalan sebagai root lewat timer, di luar sudoers
   user `arvedeploy`. Yang diunggah hanya arsip terenkripsi; izinnya
   `drive.file` (hanya file buatan ARVEDEPLOY).
+- Alamat database luar dibaca dari env terenkripsi saat cadangan berjalan; kata
+  sandinya diberikan ke `pg_dump` lewat environment, bukan argumen, dan disensor
+  dari pesan galat. Uji pulih memuat dump sebagai user sementara tanpa hak
+  istimewa, sehingga isi dump tidak bisa bertindak sebagai superuser.
 - `arvedeploy-github apply` hanya menyimpan GitHub App yang baru dibuat dari
   tombol "Hubungkan GitHub": semua nilai dicek ketat (tanpa kutip/spasi/baris
   baru), private key diverifikasi dengan `openssl`, dan helper menolak bila

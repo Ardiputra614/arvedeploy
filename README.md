@@ -187,7 +187,8 @@ arvedeploy domain apps apps.domainmu.com
 arvedeploy toolchain                 # Go, Node.js, PHP, MariaDB
 arvedeploy toolchain install php
 arvedeploy backup                    # backup terenkripsi
-arvedeploy backup drive connect      # backup harian otomatis ke Google Drive
+arvedeploy backup setup              # backup harian otomatis ke Google Drive
+arvedeploy backup status             # apakah cadangan aman?
 arvedeploy restore FILE
 arvedeploy update                    # pasang versi terbaru dari GitHub
 ```
@@ -346,19 +347,34 @@ Backup mencakup database ARVEDEPLOY, konfigurasi, data aplikasi (upload, storage
 #### Backup harian ke Google Drive
 
 ```bash
-sudo arvedeploy backup drive connect   # sekali: hubungkan akun Google
-sudo arvedeploy backup drive status    # hasil terakhir dan jadwal berikutnya
-sudo arvedeploy backup drive now       # backup dan unggah sekarang
-sudo arvedeploy backup drive off       # matikan
+sudo arvedeploy backup setup    # sekali: pasang, cadangkan, dan uji pulih
+sudo arvedeploy backup status   # AMAN atau PERHATIAN, dengan alasannya
+sudo arvedeploy backup now      # cadangkan dan unggah sekarang
+sudo arvedeploy backup verify   # uji pulih sekarang
+sudo arvedeploy backup off      # matikan
 ```
 
-Tiap hari sekitar pukul 02.30 WIB backup terenkripsi diunggah ke folder
-**ARVEDEPLOY Backup**. Di Drive disimpan 30 hari (minimal 7 file terbaru).
-`connect` memandu pembuatan OAuth client (sekali saja), lalu menampilkan kode
-untuk diketik di HP. ARVEDEPLOY hanya bisa melihat file yang dibuatnya
-sendiri (izin `drive.file`). **Simpan passphrase di luar server**: tanpa itu
-file di Drive tidak bisa dibuka. Memulihkan: unduh file `.enc` dari Drive,
-salin ke server, lalu `sudo arvedeploy restore <file>`.
+`setup` hanya bertanya kata sandi cadangan (tekan Enter supaya dibuatkan), lalu
+Client ID dan Client secret Google sekali saja. **Simpan kata sandi itu di luar
+server**: tanpa itu file di Drive tidak bisa dibuka.
+
+Tiap hari sekitar pukul 03.20 WIB satu arsip terenkripsi diunggah ke folder
+**ARVEDEPLOY Backup** (disimpan 30 hari, minimal 7 file). Isinya semua yang
+dicakup `arvedeploy backup` **ditambah database PostgreSQL luar** yang
+alamatnya ada di Environment project (Supabase, Aiven, dan sejenisnya; di
+Supabase hanya schema `public`). Alamat dan kata sandinya dibaca dari
+Environment yang terenkripsi, tidak perlu diisi lagi.
+
+Seminggu sekali cadangan diuji: semua database PostgreSQL di dalamnya
+dipulihkan ke database sementara di server ini, jumlah tabel dan barisnya
+dibandingkan, lalu database sementaranya dihapus. Database asli tidak disentuh.
+Bila cadangan gagal, tidak lengkap, lebih tua dari 26 jam, atau uji pulih
+gagal, pemilik melihat peringatan di panel.
+
+Tidak ikut: gambar di R2/Cloudinary, ARVE Agent, ArveGuard, pengaturan
+Nginx/Cloudflared, database lokal yang bukan milik project, dan database
+MariaDB di server lain. ARVEDEPLOY hanya bisa melihat file Drive yang
+dibuatnya sendiri (izin `drive.file`).
 
 ### Update ARVEDEPLOY
 
